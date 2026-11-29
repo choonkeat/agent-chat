@@ -13,6 +13,22 @@
 > queued copy the agent collects is the bare instruction. The mechanism below is
 > otherwise unchanged; read `/clear` as `/clear-and-then` throughout.
 
+> **Amended 2026-11-29.** The resume line now names a shortened copy of the log
+> (`elided` from `/api/chatlog-path`, built by `chatlogelide.go`) as the file to
+> read, and the full log beside it. Re-reading the whole log cost 6-10k tokens
+> per reset and grew with the chat. The copy keeps every user message whole, each
+> earlier run of agent turns as a line range plus its last 300 characters and
+> quick replies, and the last exchange uncut. Short user messages ("Do it") mean
+> nothing without the question before them, hence the 300 characters. Cut on 153
+> real logs: median 10.7 KB to 4.5 KB, p90 33 KB to 11.4 KB, largest 98 KB to
+> 24.9 KB. It is written 0600 to the temp directory, not the git-tracked export
+> folder, and replaced at each reset. A log that cannot be parsed, or that would
+> not get smaller, is read in full with the line described below.
+>
+> Exactly one carrier is still called the instruction. The copy is made after
+> the record step, so its last user entry is the new message; its header says
+> the file is history only and that what to do next comes from `check_messages`.
+
 ## Context
 
 A long session fills the agent's context with tool output the user never sees —

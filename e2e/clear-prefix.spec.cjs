@@ -91,6 +91,44 @@ async function embed(page, url) {
   return frame;
 }
 
+// mcpClient performs the minimal Streamable-HTTP handshake (initialize +
+// initialized) and exposes call() for tools/call. The go-sdk returns responses
+// as SSE frames, so we extract the JSON from the `data:` line.
+async function mcpClient(base) {
+  let id = 0;
+  let sessionId = null;
+
+  async function rpc(body, expectResult) {
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    };
+    if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+    const res = await fetch(base + '/mcp', { method: 'POST', headers, body: JSON.stringify(body) });
+    const sid = res.headers.get('mcp-session-id');
+    if (sid) sessionId = sid;
+    if (!expectResult) return null;
+    const text = await res.text();
+    const line = text.split('\n').find((l) => l.startsWith('data:'));
+    const json = JSON.parse((line ? line.slice(5) : text).trim());
+    if (json.error) throw new Error(`MCP error: ${JSON.stringify(json.error)}`);
+    return json.result;
+  }
+
+  await rpc({
+    jsonrpc: '2.0', id: ++id, method: 'initialize',
+    params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } },
+  }, true);
+  await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, false);
+
+  return {
+    call: (name, args) => rpc(
+      { jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } },
+      true,
+    ),
+  };
+}
+
 const interrupts = (page) =>
   page.evaluate(() => window.__msgs.filter((m) => m.type === 'agent-chat-interrupt').map((m) => m.text));
 
@@ -141,6 +179,52 @@ test.describe('/clear-and-then prefix', () => {
     } finally {
       server.proc.kill('SIGTERM');
       fs.rmSync(server.dir, { recursive: true, force: true });
+    }
+  });
+
+  // A log worth cutting: the line names the shortened copy to read and the full
+  // log beside it. The copy is made after the record, so it holds the new
+  // message, but the queue is still the only thing called the instruction.
+  test('a long chat resumes from a shortened copy, with the full log named', async ({ page }) => {
+    const server = await startServer();
+    let copy = '';
+    try {
+      const frame = await embed(page, server.url);
+      const mcp = await mcpClient(server.url);
+      await mcp.call('send_progress', { text: 'EARLY ' + 'working '.repeat(400) + 'which one, (a) or (b)?' });
+      await frame.locator('#chat-input').fill('Both');
+      await frame.locator('#chat-input').press('Enter');
+      await expect(frame.locator('.bubble.user', { hasText: 'Both' })).toBeVisible({ timeout: 10000 });
+      await mcp.call('check_messages', {});
+      await mcp.call('send_progress', { text: 'LATEST ' + 'done '.repeat(100) });
+
+      await expect(frame.locator('#chat-input')).toHaveJSProperty('readOnly', false, { timeout: 10000 });
+      const before = (await interrupts(page)).length;
+      await frame.locator('#chat-input').fill('/clear-and-then now the logout bug');
+      await frame.locator('#chat-input').press('Enter');
+      await expect.poll(() => interrupts(page), { timeout: 10000 }).toHaveLength(before + 2);
+      const resume = (await interrupts(page))[before + 1];
+
+      const m = resume.match(/^resume (\S+agent-chat-elided-\S+\.md) - read the whole file for context; the full log is at (agent-chats\/\S+\.md)\. /);
+      expect(m, resume).toBeTruthy();
+      expect(resume).toBe(m[0] + NUDGE);
+      expect(resume).not.toContain('@');
+      copy = m[1];
+      const full = fs.readFileSync(path.join(server.dir, m[2]), 'utf8');
+      const cut = fs.readFileSync(copy, 'utf8');
+      expect(path.resolve(copy).startsWith(path.resolve(server.dir))).toBe(false);
+      expect(fs.statSync(copy).mode & 0o777).toBe(0o600);
+      expect(full).toContain('EARLY');
+      expect(cut).not.toContain('EARLY');
+      expect(cut).toContain('which one, (a) or (b)?');
+      expect(cut).toContain('> Both');
+      expect(cut).toContain('LATEST');
+      expect(cut).toContain('> /clear-and-then now the logout bug');
+      expect(cut.toLowerCase()).not.toContain('instruction');
+    } finally {
+      server.proc.kill('SIGTERM');
+      fs.rmSync(server.dir, { recursive: true, force: true });
+      if (copy) fs.rmSync(copy, { force: true });
     }
   });
 

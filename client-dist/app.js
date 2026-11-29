@@ -3099,7 +3099,12 @@ function typeClearResumeLine() {
       if (!path) {
         addAgentMessage('Context cleared, but no chat log is being written (AGENT_CHAT_EXPORT_DIR is unset) — the agent resumes without the earlier conversation.', null, null, Date.now());
       }
-      var text = path
+      // `elided` is a shortened copy, absent on a server (or for a log) that
+      // has none.
+      var elided = path && d.elided ? d.elided : '';
+      var text = elided
+        ? 'resume ' + elided + ' - read the whole file for context; the full log is at ' + path + '. ' + chatNudgeText
+        : path
         ? 'resume ' + path + ' - read the whole file for context. ' + chatNudgeText
         : chatNudgeText;
       window.parent.postMessage({ type: 'agent-chat-interrupt', text: text }, '*');

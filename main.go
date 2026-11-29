@@ -665,11 +665,13 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 // the file mid-session, and a stale name would send the resumed agent to a file
 // that no longer exists. `path` is "" when AGENT_CHAT_EXPORT_DIR is unset —
 // there is no file to resume from, and the caller must say so rather than
-// inventing a name.
+// inventing a name. `elided` is the absolute path of a shortened copy written for
+// this call, or "" when the full log is the one to read.
 func handleChatlogPath(w http.ResponseWriter, r *http.Request) {
-	path := ""
+	path, elided := "", ""
 	if chatStream != nil {
 		path = chatStream.MDPath()
+		elided = chatStream.WriteElided()
 		if cwd, err := os.Getwd(); err == nil {
 			if rel, relErr := filepath.Rel(cwd, path); relErr == nil {
 				path = rel
@@ -677,7 +679,7 @@ func handleChatlogPath(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"path": path})
+	json.NewEncoder(w).Encode(map[string]string{"path": path, "elided": elided})
 }
 
 // handleCtxOnly records this chat's answer to "conversation context only". The
