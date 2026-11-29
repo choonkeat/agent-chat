@@ -2,6 +2,15 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## Unreleased
+
+### Changes
+- **Cheaper `/clear-and-then`.** The reset agent now reads a shortened copy
+  of the chat instead of the whole log. Every message you sent and the last
+  exchange are kept whole. Earlier agent messages are cut to how they ended,
+  with line numbers into the full log so the agent can look things up. Across
+  153 real logs the typical size went from 10.7 KB to 4.5 KB.
+
 ## [0.21.1] — 2026-11-28
 
 ### Fixes
