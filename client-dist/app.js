@@ -90,6 +90,17 @@ function forkUrl(seq) {
                  + '?bubble=' + seq + '&mode=after', parentBaseUrl).href;
 }
 
+// --- "Agent stuck?" link ---
+// The embedder appends `terminal_link=1` when it can bring the agent's terminal
+// into view (it answers agent-chat-open-terminal). Absent, or standalone, there
+// is nowhere to send the user, so no link is drawn.
+var canOpenTerminal = window.parent !== window
+  && new URLSearchParams(window.location.search).get('terminal_link') === '1';
+
+// How long a message may sit unread before the link shows. Healthy agents were
+// measured taking up to 16s.
+var STUCK_AFTER_MS = 60000;
+
 var messages = document.getElementById('messages');
 var chatInput = document.getElementById('chat-input');
 var sendBtn = document.getElementById('btn-send');
@@ -1234,6 +1245,7 @@ function addBubble(text, role, files, extraClass, timestamp, messageId, seq, for
   // userMessagesConsumed (the hand-over) merely drops the Delete action.
   if (role === 'user' && messageId) {
     div.dataset.msgId = messageId;
+    div.dataset.sentAt = String(timestamp || Date.now());
     div.classList.add('pending-agent');
     div.title = "Agent hasn't seen this yet";
     div.appendChild(makeOverflowButton('bubble-pending-menu'));
@@ -2353,6 +2365,39 @@ function renderLoaderElapsed(div) {
   span.textContent = s < 60
     ? s + 's'
     : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
+  renderStuckLink(div);
+}
+
+// True when the oldest message the agent has not proven it read has waited too
+// long. Unread, not merely queued: a hand-over to a dead waiter still counts.
+function hasStaleUnread() {
+  var pending = messages.querySelectorAll('.bubble.user.pending-agent[data-msg-id]');
+  for (var i = 0; i < pending.length; i++) {
+    if (Date.now() - Number(pending[i].dataset.sentAt) >= STUCK_AFTER_MS) return true;
+  }
+  return false;
+}
+
+// Add or remove "Agent stuck?" on the loader. A question, not a verdict: an
+// agent inside one long command also leaves messages unread. Tapping it only
+// shows the terminal; nothing is typed, so it cannot interrupt real work.
+function renderStuckLink(div) {
+  if (!canOpenTerminal) return;
+  var link = div.querySelector('.stuck-link');
+  var stale = hasStaleUnread();
+  if (stale && !link) {
+    link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'stuck-link';
+    link.textContent = 'Agent stuck?';
+    link.title = 'Open Agent Terminal';
+    link.addEventListener('click', function () {
+      window.parent.postMessage({ type: 'agent-chat-open-terminal' }, '*');
+    });
+    div.appendChild(link);
+  } else if (!stale && link) {
+    link.remove();
+  }
 }
 
 function showLoading() {
@@ -2734,6 +2779,7 @@ function adoptUnsentBubble(displayText, data) {
   // Now it has an id, so it can be unsent, and it re-anchors below the loader
   // the same way a server-drawn bubble does.
   div.dataset.msgId = data.id;
+  div.dataset.sentAt = String(data.ts || Date.now());
   // The optimistic bubble already drew one when it was added.
   if (!div.querySelector('.bubble-pending-menu')) {
     div.appendChild(makeOverflowButton('bubble-pending-menu'));
