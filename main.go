@@ -493,6 +493,7 @@ func startHTTPServer(mcpServer *mcp.Server) (string, net.Listener, error) {
 	mux.Handle("/mcp/orchestrator", orchHandler)
 	mux.HandleFunc("/ws", handleWebSocket)
 	mux.HandleFunc("/upload", handleUpload)
+	mux.HandleFunc("/api/upload-rename", handleUploadRename)
 	mux.HandleFunc("/api/export", handleExport)
 	mux.HandleFunc("/api/chatlog-path", handleChatlogPath)
 	mux.HandleFunc("/autocomplete", handleAutocomplete)

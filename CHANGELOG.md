@@ -5,6 +5,11 @@ All notable changes to agent-chat are documented in this file.
 ## Unreleased
 
 ### Changes
+- **Rename an uploaded file.** Tap a file you have not sent yet and pick
+  Rename. The saved copy is renamed too, so the agent sees the new name.
+  Cancel, Escape or a tap outside the box leaves the name as it was.
+- **Harder to delete a file by accident.** In that menu, Delete now sits
+  below a line, items are taller, and Delete asks for a second tap.
 - **Cheaper `/clear-and-then`.** The reset agent now reads a shortened copy
   of the chat instead of the whole log. Every message you sent and the last
   exchange are kept whole. Earlier agent messages are cut to how they ended,
