@@ -648,8 +648,46 @@ test.describe('Paste to upload', () => {
       await quote.click();
       await expect(textarea).toHaveValue('see below:\n> a\n> b\n>\n> c\n> d');
       await expect(quote).toHaveCount(0);
-      await expect(page.locator('#paste-pill')).toHaveCount(0);
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
+      // The choice can be taken back with a tap: "Unquote" replaces "Quote it".
+      const unquote = page.locator('#unquote-pill');
+      await expect(unquote).toHaveText('↩ Unquote');
+      await expect(page.locator('#paste-pill')).toHaveCount(1);
+      await unquote.click();
+      await expect(textarea).toHaveValue('see below:\na\nb\n\nc\nd');
+      await expect(unquote).toHaveCount(0);
+      await expect(quote).toHaveCount(1);
+      // ...and quoted again, then attached: the file gets the plain text.
+      await quote.click();
+      await page.locator('#paste-pill').click();
+      await expect(textarea).toHaveValue('see below:');
+      await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-5-lines.txt', { timeout: 3000 });
+      await expect(unquote).toHaveCount(0);
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('Ctrl+Z after "Quote it" puts the plain text back', async () => {
+    const { context, page } = await openPage();
+    try {
+      const textarea = await ready(page, server.url);
+      await pasteTextInserted(page, 'one line');
+      await page.locator('#quote-pill').click();
+      await expect(textarea).toHaveValue('> one line');
+      await textarea.press('ControlOrMeta+z');
+      await expect(textarea).toHaveValue('one line');
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('typing after "Quote it" retires "Unquote"', async () => {
+    const { context, page } = await openPage();
+    try {
+      const textarea = await ready(page, server.url);
+      await pasteTextInserted(page, 'one line');
+      await page.locator('#quote-pill').click();
+      await expect(page.locator('#unquote-pill')).toHaveCount(1);
+      await textarea.press('Shift+Enter');
+      await expect(page.locator('#unquote-pill')).toHaveCount(0);
+      await expect(textarea).toHaveValue('> one line\n');
     } finally { await context.close().catch(() => {}); }
   });
 

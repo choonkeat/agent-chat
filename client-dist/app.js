@@ -1526,7 +1526,8 @@ function renderStaging() {
   fileStaging.innerHTML = '';
   var pending = pastePillPending();
   var pill = pending && pastePill.attach ? makePastePill() : null;
-  var quote = pending && pastePill.quote ? makeQuotePill() : null;
+  var quote = pending && pastePill.unquote != null ? makeUnquotePill()
+    : pending && pastePill.quote ? makeQuotePill() : null;
   if (stagedFiles.length === 0 && !pill && !quote) {
     fileStaging.classList.remove('visible');
     return;
@@ -1968,7 +1969,9 @@ function insertBlockAtCursor(text, name) {
 // them.
 
 var PASTE_PILL_MIN_LINES = 5;
-var pastePill = null; // { text, start, name|undefined, attach, quote }
+// unquote: set once "Quote it" was tapped -- the text as pasted, so
+// "Unquote" can put it back and the attachment gets the plain text.
+var pastePill = null; // { text, start, name|undefined, attach, quote, unquote|undefined }
 
 // Where the pill's text sits in the composer now, or -1.
 function pastePillIndex() {
@@ -2012,7 +2015,7 @@ function pastePillToFile() {
     chatInput.setSelectionRange(at, at);
     chatInput.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  stageTextAsFile(pill.text, pill.name);
+  stageTextAsFile(pill.unquote != null ? pill.unquote : pill.text, pill.name);
 }
 
 // The pill's sibling: keep the text inline but mark it as quoted, "> " at the
@@ -2034,16 +2037,44 @@ function quoteLines(text) {
   return text.split('\n').map(function(l) { return l === '' ? '>' : '> ' + l; }).join('\n');
 }
 
-function pastePillToQuote() {
+// Swap the pill's text for `text` in place (an undoable edit), then offer the
+// pills again for the new text: the swap's own input event must not retire them.
+function replacePastePillText(text, next) {
   var at = pastePillIndex();
   var pill = pastePill;
   pastePill = null;
   if (at < 0 || chatInput.disabled || chatInput.readOnly) { renderStaging(); return; }
-  var end = at + pill.text.length;
   chatInput.focus();
-  chatInput.setSelectionRange(at, end);
-  insertAtCursor(quoteLines(pill.text));
+  chatInput.setSelectionRange(at, at + pill.text.length);
+  insertAtCursor(text);
+  pastePill = next(pill, at);
   renderStaging();
+}
+
+// After quoting, "Unquote" takes its place, so the choice can be taken back
+// with a tap (phones have no Ctrl+Z). "Paste as attachment instead" stays.
+function pastePillToQuote() {
+  replacePastePillText(quoteLines(pastePill.text), function(pill, at) {
+    return { text: quoteLines(pill.text), start: at, name: pill.name, attach: pill.attach, quote: false, unquote: pill.text };
+  });
+}
+
+function pastePillToUnquote() {
+  replacePastePillText(pastePill.unquote, function(pill, at) {
+    return { text: pill.unquote, start: at, name: pill.name, attach: pill.attach, quote: true };
+  });
+}
+
+function makeUnquotePill() {
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'unquote-pill';
+  btn.className = 'paste-offer';
+  btn.title = 'Take the quote marks off the pasted text';
+  btn.textContent = '\u21A9 Unquote';
+  btn.addEventListener('mousedown', function(e) { e.preventDefault(); });
+  btn.addEventListener('click', pastePillToUnquote);
+  return btn;
 }
 
 // Called on every paste that lands as text: remember where it went, then look
@@ -4097,13 +4128,13 @@ quickReplies.addEventListener('click', function (e) {
 
 // Shift/Cmd/Ctrl-click on a chip adds its text to the box instead of sending,
 // so it can be edited or combined first. The chips stay up.
+// Inserted as an edit (insertAtCursor), so Ctrl/Cmd+Z takes it back out.
 function appendChipToInput(text) {
   var cur = chatInput.value;
   var sep = (cur && !/\s$/.test(cur)) ? ' ' : '';
-  chatInput.value = cur + sep + text;
   chatInput.focus();
-  var end = chatInput.value.length;
-  chatInput.setSelectionRange(end, end);
+  chatInput.setSelectionRange(cur.length, cur.length);
+  insertAtCursor(sep + text);
   autoGrow();
 }
 

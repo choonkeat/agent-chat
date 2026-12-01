@@ -98,6 +98,12 @@ test.describe('Modifier-click appends a quick reply to the box', () => {
       await input.fill('Ok ');
       await chips.nth(1).click({ modifiers: ['Meta'] });
       await expect(input).toHaveValue('Ok Wait');
+      await expect(input).toBeFocused();
+      expect(await input.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([7, 7]);
+
+      // The append is an ordinary edit: Ctrl/Cmd+Z takes it back out.
+      await input.press('ControlOrMeta+z');
+      await expect(input).toHaveValue('Ok ');
 
       // A plain click still sends immediately.
       await input.fill('');
