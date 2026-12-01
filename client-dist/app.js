@@ -1499,7 +1499,7 @@ function startUpload(entry, isRetry) {
 
 function hasUploadsPending() {
   for (var i = 0; i < stagedFiles.length; i++) {
-    if (stagedFiles[i].uploading || stagedFiles[i].uploadFailed) return true;
+    if (stagedFiles[i].uploading || stagedFiles[i].uploadFailed || stagedFiles[i].renaming) return true;
   }
   return false;
 }
@@ -1510,7 +1510,7 @@ function updateSendButton() {
   if (chatInput.readOnly && chatInput.classList.contains('sending')) return;
   if (hasUploadsPending()) {
     sendBtn.disabled = true;
-    if (stagedFiles.some(function(sf) { return sf.uploading; })) {
+    if (stagedFiles.some(function(sf) { return sf.uploading || sf.renaming; })) {
       sendBtn.classList.add('loading');
     } else {
       sendBtn.classList.remove('loading');
@@ -1538,7 +1538,7 @@ function renderStaging() {
     var sf = stagedFiles[i];
     var chip = document.createElement('div');
     chip.className = 'file-chip';
-    if (sf.uploading) chip.classList.add('uploading');
+    if (sf.uploading || sf.renaming) chip.classList.add('uploading');
     if (sf.uploadFailed || sf.pasteFailed) chip.classList.add('upload-failed');
     if (sf.pasteFailed) chip.classList.add('paste-failed');
 
@@ -1566,7 +1566,7 @@ function renderStaging() {
     chip.appendChild(nameSpan);
 
     // The whole chip is the control: tapping it opens [Move into chat | View |
-    // Delete]. There is no separate x — next to a tappable chip it hid that
+    // Rename | Delete]. There is no separate x — next to a tappable chip it hid that
     // the chip did anything, and a slip onto it deleted the file outright.
     var caret = document.createElement('span');
     caret.className = 'file-caret';
@@ -1589,7 +1589,9 @@ function renderStaging() {
     })(sf));
 
     fileStaging.appendChild(chip);
+    sf.chip = chip;
   }
+  placeRenameDialog();
 }
 
 // --- Chip menu ---
@@ -1598,6 +1600,7 @@ function renderStaging() {
 
 var chipMenu = null;      // the open menu element, or null
 var chipMenuEntry = null; // the stagedFiles entry it acts on
+var chipMenuChip = null;  // the chip it is placed above
 
 // Text files can go back into the message box; anything bigger than this is
 // not offered at all (a megabyte of text in a textarea locks the page up).
@@ -1622,6 +1625,15 @@ function closeChipMenu() {
   if (chipMenu.parentNode) chipMenu.parentNode.removeChild(chipMenu);
   chipMenu = null;
   chipMenuEntry = null;
+  chipMenuChip = null;
+}
+
+function placeChipMenu() {
+  if (!chipMenu || !chipMenuChip) return;
+  var r = chipMenuChip.getBoundingClientRect();
+  var left = Math.max(4, Math.min(r.left, window.innerWidth - chipMenu.offsetWidth - 4));
+  chipMenu.style.left = left + 'px';
+  chipMenu.style.bottom = (window.innerHeight - r.top + 4) + 'px';
 }
 
 function toggleChipMenu(chip, entry, byKeyboard) {
@@ -1632,12 +1644,20 @@ function toggleChipMenu(chip, entry, byKeyboard) {
     items.push(['move', 'Move into chat']);
   }
   if (entry.file) items.push(['view', 'View']);
+  // Only once it is saved: until then there is nothing on the server to rename.
+  if (entry.ref && !entry.renaming) items.push(['rename', 'Rename']);
   items.push(['delete', 'Delete']);
 
   var menu = document.createElement('div');
   menu.id = 'chip-menu';
   menu.setAttribute('role', 'menu');
   for (var i = 0; i < items.length; i++) {
+    if (items[i][0] === 'delete' && i > 0) {
+      var sep = document.createElement('div');
+      sep.className = 'chip-menu-separator';
+      sep.setAttribute('role', 'separator');
+      menu.appendChild(sep);
+    }
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.setAttribute('role', 'menuitem');
@@ -1660,18 +1680,28 @@ function toggleChipMenu(chip, entry, byKeyboard) {
           formatUploadSize(target.file.size) + ' into the message box';
         return;
       }
+      // Delete always asks: it is the item nearest the finger, with no undo.
+      // A double-tap lands twice in one spot, so its second half (detail > 1)
+      // does not count as the answer.
+      if (action === 'delete') {
+        if (!e.currentTarget.classList.contains('armed')) {
+          e.currentTarget.classList.add('armed');
+          e.currentTarget.textContent = 'Tap again to delete';
+          placeChipMenu();
+          return;
+        }
+        if (e.detail > 1) return;
+      }
       closeChipMenu();
       runChipAction(action, target);
     });
     menu.appendChild(btn);
   }
   document.body.appendChild(menu);
-  var r = chip.getBoundingClientRect();
-  var left = Math.max(4, Math.min(r.left, window.innerWidth - menu.offsetWidth - 4));
-  menu.style.left = left + 'px';
-  menu.style.bottom = (window.innerHeight - r.top + 4) + 'px';
   chipMenu = menu;
   chipMenuEntry = entry;
+  chipMenuChip = chip;
+  placeChipMenu();
   if (byKeyboard) menu.firstChild.focus();
 }
 
@@ -1685,6 +1715,196 @@ document.addEventListener('keydown', function(e) {
   if (chipMenu && e.key === 'Escape') { closeChipMenu(); chatInput.focus(); }
 });
 window.addEventListener('resize', closeChipMenu);
+
+// --- Rename ---
+// A native modal <dialog>: the page behind it is inert, so nothing there (Send,
+// the chip, Tab) can be reached by accident. Escape, Cancel and a tap outside
+// discard. The server moves the saved file, because its path is what the agent
+// gets to see.
+
+var RENAME_MAX_CHARS = 100; // same as the server's renameMaxChars
+var RENAME_TIMEOUT_MS = 10000;
+var RENAME_RECHECK_MS = 2000;
+var renameDialog = null; // the open dialog, or null
+var renameEntry = null;  // the stagedFiles entry it acts on
+
+// What is wrong with the name, or ''. The server has the final say.
+function renameProblem(name) {
+  if (!name || name === '.' || name === '..') return 'Enter a name';
+  if (/[\/\\]/.test(name)) return 'A name cannot contain / or \\';
+  if (Array.from(name).length > RENAME_MAX_CHARS) return 'That name is too long';
+  return '';
+}
+
+// Above its chip, and above the on-screen keyboard, which on iOS covers the
+// page without resizing it.
+function placeRenameDialog() {
+  if (!renameDialog || !renameEntry.chip) return;
+  var r = renameEntry.chip.getBoundingClientRect();
+  var vv = window.visualViewport;
+  var seen = vv ? vv.offsetTop + vv.height : window.innerHeight;
+  var h = renameDialog.offsetHeight;
+  var left = Math.max(4, Math.min(r.left, window.innerWidth - renameDialog.offsetWidth - 4));
+  renameDialog.style.left = left + 'px';
+  renameDialog.style.top = Math.max(4, Math.min(r.top - h - 4, seen - h - 4)) + 'px';
+}
+window.addEventListener('resize', placeRenameDialog);
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', placeRenameDialog);
+  window.visualViewport.addEventListener('scroll', placeRenameDialog);
+}
+
+// POST with a time limit that also covers reading the answer. A 4xx rejects
+// with .refused: the server decided, and nothing was renamed. Any other
+// rejection means the outcome is unknown.
+function postRename(body) {
+  var controller = new AbortController();
+  var timer = setTimeout(function() { controller.abort(); }, RENAME_TIMEOUT_MS);
+  return fetch('api/upload-rename', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: controller.signal
+  }).then(function(resp) {
+    if (resp.ok) return resp.json();
+    return resp.text().then(function(text) {
+      var err = new Error(text.trim() || 'Could not rename the file');
+      err.refused = resp.status >= 400 && resp.status < 500;
+      throw err;
+    });
+  }).then(function(got) { clearTimeout(timer); return got; },
+          function(err) { clearTimeout(timer); throw err; });
+}
+
+// Rename the saved file. onEnd('') on success, onEnd(reason) on failure. When
+// the answer is lost, the server is asked which name the file has — and told
+// to ignore the rename should it still arrive — until it says; onUnsure is
+// called when that takes more than one try. Send waits for all of it
+// (entry.renaming): a message must not carry a path that is gone.
+function renameStagedEntry(entry, name, onEnd, onUnsure) {
+  var op = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  var body = { op: op, path: entry.ref.path, name: name };
+  function settle(got, reason) {
+    entry.renaming = false;
+    if (got) {
+      entry.name = got.name;
+      entry.ref = Object.assign({}, entry.ref, { name: got.name, path: got.path, url: got.url });
+    }
+    renderStaging();
+    updateSendButton();
+    onEnd(reason);
+  }
+  function check() {
+    if (stagedFiles.indexOf(entry) < 0) return; // deleted meanwhile
+    postRename(Object.assign({ check: true }, body)).then(function(got) {
+      if (got.renamed) settle(got, '');
+      else settle(null, 'Could not rename the file. Try again');
+    }, function(err) {
+      if (err.refused) { settle(null, err.message); return; }
+      onUnsure();
+      setTimeout(check, RENAME_RECHECK_MS);
+    });
+  }
+  entry.renaming = true;
+  renderStaging();
+  updateSendButton();
+  postRename(body).then(function(got) { settle(got, ''); }, function(err) {
+    if (err.refused) settle(null, err.message);
+    else check();
+  });
+}
+
+function showRenameDialog(entry) {
+  var dialog = document.createElement('dialog');
+  dialog.id = 'rename-dialog';
+  dialog.setAttribute('aria-label', 'Rename file');
+  dialog.innerHTML = '<div class="rename-body">' +
+    '<input type="text" class="rename-input" aria-label="New file name" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+    '<div class="rename-error" role="alert"></div>' +
+    '<div class="rename-buttons">' +
+    '<button type="button" class="rename-cancel">Cancel</button>' +
+    '<button type="button" class="rename-submit">Rename</button>' +
+    '</div></div>';
+  var input = dialog.querySelector('.rename-input');
+  var problem = dialog.querySelector('.rename-error');
+  var cancel = dialog.querySelector('.rename-cancel');
+  var submitBtn = dialog.querySelector('.rename-submit');
+  var busy = false;
+  var unsure = false;
+  input.value = entry.name;
+
+  function show(text) { problem.textContent = text; placeRenameDialog(); }
+  function setBusy(on) {
+    busy = on;
+    input.readOnly = on;
+    cancel.disabled = on;
+    submitBtn.disabled = on;
+    submitBtn.textContent = on ? 'Renaming…' : 'Rename';
+  }
+  function discard() { if (!busy) dialog.close(); }
+  function submit() {
+    if (busy || unsure) return;
+    var name = input.value.trim();
+    if (name === entry.name) { dialog.close(); return; }
+    show(renameProblem(name));
+    if (problem.textContent) { input.focus(); return; }
+    setBusy(true);
+    renameStagedEntry(entry, name, function(reason) {
+      unsure = false;
+      setBusy(false);
+      if (!reason) { dialog.close(); return; }
+      show(reason);
+      if (dialog.open) input.focus();
+    }, function() {
+      // No answer yet: let the person leave. Send stays locked until it is known.
+      unsure = true;
+      setBusy(false);
+      submitBtn.disabled = true;
+      show('No answer from the server. Still checking…');
+    });
+  }
+
+  cancel.addEventListener('click', discard);
+  submitBtn.addEventListener('click', submit);
+  input.addEventListener('input', function() { if (!unsure) show(''); });
+  dialog.addEventListener('keydown', function(e) {
+    // keyCode 229: Safari ends a composition before its keydown.
+    var composing = e.isComposing || e.keyCode === 229;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (busy || composing) e.preventDefault();
+    } else if (e.key === 'Enter' && e.target === input && !composing) {
+      e.preventDefault();
+      submit();
+    }
+  });
+  dialog.addEventListener('cancel', function(e) { if (busy) e.preventDefault(); });
+  // The backdrop's events arrive with the dialog itself as target. The press
+  // must start there too: dragging a selection out of the box is not a tap. It
+  // closes on click, not on press, so no second half is left to land on the
+  // page behind. A listener on the element itself is what makes iOS send it.
+  var pressedOutside = false;
+  dialog.addEventListener('pointerdown', function(e) { pressedOutside = e.target === dialog; });
+  dialog.addEventListener('click', function(e) {
+    if (e.target === dialog && pressedOutside) discard();
+    pressedOutside = false;
+  });
+  dialog.addEventListener('close', function() {
+    dialog.remove();
+    if (renameDialog === dialog) { renameDialog = null; renameEntry = null; }
+    chatInput.focus();
+  });
+
+  document.body.appendChild(dialog);
+  renameDialog = dialog;
+  renameEntry = entry;
+  dialog.showModal();
+  placeRenameDialog();
+  input.focus();
+  // Everything before the ending, so typing replaces the name and keeps ".png".
+  var dot = entry.name.lastIndexOf('.');
+  input.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
+}
 
 function removeStagedEntry(entry) {
   var idx = stagedFiles.indexOf(entry);
@@ -1700,6 +1920,7 @@ function runChipAction(action, entry) {
   if (!entry || stagedFiles.indexOf(entry) < 0) return;
   if (action === 'delete') { removeStagedEntry(entry); return; }
   if (action === 'view') { viewStagedEntry(entry); return; }
+  if (action === 'rename') { showRenameDialog(entry); return; }
   if (action === 'move') moveEntryIntoChat(entry);
 }
 
@@ -1968,6 +2189,7 @@ function insertAtCursor(text) {
 // text, no chip, no error. Step aside only when the caret is genuinely inside
 // another text field, so that field's own paste keeps working.
 function pasteBelongsElsewhere() {
+  if (renameDialog) return true;
   var el = document.activeElement;
   if (!el || el === chatInput) return false;
   if (el.isContentEditable) return true;
@@ -3119,6 +3341,8 @@ function typeCompactResumeLine() {
 }
 
 function handleSend() {
+  // Mid-rename the file is about to move: the message would carry a dead path.
+  if (stagedFiles.some(function(sf) { return sf.renaming; })) return;
   var text = chatInput.value.trim();
   var fileRefs = [];
   for (var i = 0; i < stagedFiles.length; i++) {

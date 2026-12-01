@@ -62,6 +62,21 @@ async function openPage() {
   return { context, page };
 }
 
+/** Wait until every chip's upload has finished (Rename is offered only then). */
+async function uploaded(page) {
+  await expect(page.locator('#file-staging .file-chip')).not.toHaveCount(0);
+  await expect(page.locator('#file-staging .file-chip.uploading')).toHaveCount(0, { timeout: 5000 });
+}
+
+/** Delete takes two taps, far enough apart not to be one double-tap. */
+async function confirmDelete(page) {
+  const del = page.locator('#chip-menu .chip-menu-delete');
+  await del.click();
+  await expect(del).toHaveText('Tap again to delete');
+  await page.waitForTimeout(700);
+  await del.click();
+}
+
 /** Navigate, wait for WebSocket-enabled textarea, focus it, clear it. */
 async function ready(page, url) {
   await gotoRetry(page, url);
@@ -341,7 +356,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(1, { timeout: 3000 });
       await page.locator('#file-staging .file-chip').click();
       await expect(page.locator('#chip-menu .chip-menu-item')).toHaveText(['Delete']); // nothing to view
-      await page.locator('#chip-menu .chip-menu-delete').click();
+      await confirmDelete(page);
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
     } finally { await context.close().catch(() => {}); }
   });
@@ -717,7 +732,7 @@ test.describe('Paste to upload', () => {
 
   // --- Chip menu ---
 
-  test('tapping a text chip offers Move into chat, View, Delete', async () => {
+  test('tapping a text chip offers Move into chat, View, Rename, Delete', async () => {
     const { context, page } = await openPage();
     try {
       const textarea = await ready(page, server.url);
@@ -725,8 +740,9 @@ test.describe('Paste to upload', () => {
       const chip = page.locator('#file-staging .file-chip');
       await expect(chip).toHaveCount(1, { timeout: 3000 });
       await expect(chip.locator('.file-remove')).toHaveCount(0); // no x any more
+      await uploaded(page);
       await chip.click();
-      await expect(page.locator('#chip-menu .chip-menu-item')).toHaveText(['Move into chat', 'View', 'Delete']);
+      await expect(page.locator('#chip-menu .chip-menu-item')).toHaveText(['Move into chat', 'View', 'Rename', 'Delete']);
       await page.locator('#chip-menu .chip-menu-move').click();
       await expect(textarea).toHaveValue(lines(30));
       await expect(chip).toHaveCount(0);
@@ -751,19 +767,20 @@ test.describe('Paste to upload', () => {
     } finally { await context.close().catch(() => {}); }
   });
 
-  test('an image chip offers View and Delete only; Escape closes the menu', async () => {
+  test('an image chip offers View, Rename and Delete only; Escape closes the menu', async () => {
     const { context, page } = await openPage();
     try {
       await ready(page, server.url);
       await pastePng(page, '');
       const chip = page.locator('#file-staging .file-chip');
       await expect(chip).toHaveCount(1, { timeout: 3000 });
+      await uploaded(page);
       await chip.click();
-      await expect(page.locator('#chip-menu .chip-menu-item')).toHaveText(['View', 'Delete']);
+      await expect(page.locator('#chip-menu .chip-menu-item')).toHaveText(['View', 'Rename', 'Delete']);
       await page.keyboard.press('Escape');
       await expect(page.locator('#chip-menu')).toHaveCount(0);
       await chip.click();
-      await page.locator('#chip-menu .chip-menu-delete').click();
+      await confirmDelete(page);
       await expect(chip).toHaveCount(0);
     } finally { await context.close().catch(() => {}); }
   });
@@ -828,6 +845,287 @@ test.describe('Paste to upload', () => {
       await page.locator('#messages').click({ position: { x: 5, y: 5 } });
       await expect(page.locator('#chip-menu')).toHaveCount(0);
       await expect(chip).toHaveCount(1); // closing is not deleting
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  // --- Rename and the two-tap Delete ---
+
+  /** Stage a long text paste, wait for the upload, open the rename box. */
+  async function openRename(page) {
+    await pasteText(page, lines(30));
+    await uploaded(page);
+    await page.locator('#file-staging .file-chip').click();
+    await page.locator('#chip-menu .chip-menu-rename').click();
+    return page.locator('#rename-dialog .rename-input');
+  }
+
+  test('Delete sits below a line, and one tap or a double-tap does not delete', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      await pasteText(page, lines(30));
+      await uploaded(page);
+      const chip = page.locator('#file-staging .file-chip');
+      await chip.click();
+      const kinds = await page.locator('#chip-menu > *').evaluateAll((els) => els.map((e) => e.className));
+      expect(kinds.slice(-2)).toEqual(['chip-menu-separator', 'chip-menu-item chip-menu-delete']);
+      const heights = await page.locator('#chip-menu .chip-menu-item').evaluateAll(
+        (els) => els.map((e) => e.getBoundingClientRect().height));
+      for (const h of heights) expect(h).toBeGreaterThanOrEqual(44);
+      await page.locator('#chip-menu .chip-menu-delete').dblclick();
+      await expect(page.locator('#chip-menu .chip-menu-delete')).toHaveText('Tap again to delete');
+      await expect(chip).toHaveCount(1);
+      await page.keyboard.press('Escape'); // forgets the half-done delete
+      await chip.click();
+      await expect(page.locator('#chip-menu .chip-menu-delete')).toHaveText('Delete');
+      await confirmDelete(page);
+      await expect(chip).toHaveCount(0);
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('Rename preselects the stem, and the sent message carries the new path', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      const input = await openRename(page);
+      await expect(input).toBeFocused();
+      await page.keyboard.type('meeting notes');
+      await expect(input).toHaveValue('meeting notes.txt');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#file-staging .file-name')).toHaveText('meeting notes.txt');
+      await expect(page.locator('#chip-menu')).toHaveCount(0);
+      const ref = await page.evaluate(() => stagedFiles[0].ref);
+      expect(ref.name).toBe('meeting notes.txt');
+      expect(path.basename(ref.path)).toMatch(/^[0-9a-f]{8}-meeting notes\.txt$/);
+      expect(fs.readFileSync(ref.path, 'utf8')).toContain('line 30');
+      const status = await page.evaluate((u) => fetch(u).then((r) => r.status), ref.url);
+      expect(status).toBe(200);
+      await page.locator('#btn-send').click();
+      await expect(page.locator('.bubble.user').last()).toContainText('meeting notes.txt');
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('a bad name is refused in place; Cancel and Escape keep the old one', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      const input = await openRename(page);
+      const error = page.locator('#rename-dialog .rename-error');
+      await input.fill('a/b.txt');
+      await page.locator('#rename-dialog .rename-submit').click();
+      await expect(error).toHaveText('A name cannot contain / or \\');
+      await input.fill('   ');
+      await input.press('Enter');
+      await expect(error).toHaveText('Enter a name');
+      await input.fill('x'.repeat(101));
+      await input.press('Enter');
+      await expect(error).toHaveText('That name is too long');
+      await page.locator('#rename-dialog .rename-cancel').click();
+      await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-30-lines.txt');
+      await page.locator('#file-staging .file-chip').click();
+      await page.locator('#chip-menu .chip-menu-rename').click();
+      await input.fill('other.txt');
+      await input.press('Escape');
+      await expect(page.locator('#rename-dialog')).toHaveCount(0);
+      await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-30-lines.txt');
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('a half-typed name survives a resize, another upload, and an agent reply', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      const input = await openRename(page);
+      await input.fill('half-ty');
+      await page.setViewportSize({ width: 390, height: 500 }); // on-screen keyboard
+      await page.evaluate(() => {
+        addStagedFiles([new File(['x'], 'second.txt', { type: 'text/plain' })]);
+        enableInput([]); // what a live agent message ends with
+      });
+      await uploaded(page);
+      await expect(page.locator('#file-staging .file-chip')).toHaveCount(2);
+      await expect(input).toHaveValue('half-ty');
+      await expect(input).toBeFocused();
+      await input.press('Enter');
+      await expect(page.locator('#file-staging .file-name').first()).toHaveText('half-ty');
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  // --- Leaving the rename dialog ---
+
+  const RENAME_URL = '**/api/upload-rename';
+  const dialog = (page) => page.locator('#rename-dialog');
+  const stagedName = (page) => page.locator('#file-staging .file-name').first();
+  const fileOnDisk = async (page) => {
+    const ref = await page.evaluate(() => stagedFiles[0].ref);
+    return { saved: path.basename(ref.path), exists: fs.existsSync(ref.path) };
+  };
+
+  test('the rename button says Rename, not Save', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      await openRename(page);
+      await expect(page.locator('#rename-dialog .rename-buttons button')).toHaveText(['Cancel', 'Rename']);
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  for (const spot of ['messages', 'send', 'chip']) {
+    test(`a click on ${spot} behind the rename dialog discards and does nothing else`, async () => {
+      const { context, page } = await openPage();
+      try {
+        await ready(page, server.url);
+        const sel = { messages: '#messages', send: '#btn-send', chip: '#file-staging .file-chip' }[spot];
+        const input = await openRename(page);
+        await input.fill('new.txt');
+        const r = await page.locator(sel).boundingBox();
+        await page.mouse.click(r.x + 5, r.y + r.height - 5);
+        await expect(dialog(page)).toHaveCount(0);
+        await page.waitForTimeout(300);
+        await expect(page.locator('#chip-menu')).toHaveCount(0);
+        await expect(stagedName(page)).toHaveText('pasted-30-lines.txt'); // still staged: not sent
+        await expect(page.locator('.bubble.user')).toHaveCount(0);
+      } finally { await context.close().catch(() => {}); }
+    });
+  }
+
+  test('a touch outside the rename dialog discards, and does not send', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      const input = await openRename(page);
+      await input.fill('new.txt');
+      const r = await page.locator('#btn-send').boundingBox();
+      const cdp = await context.newCDPSession(page);
+      const point = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(dialog(page)).toHaveCount(0);
+      await page.waitForTimeout(300);
+      await expect(stagedName(page)).toHaveText('pasted-30-lines.txt');
+      await expect(page.locator('.bubble.user')).toHaveCount(0);
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('dragging a selection out, padding clicks, and an IME Escape keep the dialog', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      const input = await openRename(page);
+      await input.fill('new.txt');
+      const r = await input.boundingBox();
+      await page.mouse.move(r.x + 30, r.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(10, 100);
+      await page.mouse.up();
+      await expect(input).toHaveValue('new.txt');
+      await page.mouse.click(r.x + 5, r.y - 3); // the box's own padding
+      await expect(input).toHaveValue('new.txt');
+      const prevented = await input.evaluate((el) => !el.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true })));
+      expect(prevented).toBe(true);
+      await expect(dialog(page)).toHaveCount(1);
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('Tab never reaches the page behind the rename dialog', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      await openRename(page);
+      for (let i = 0; i < 8; i++) {
+        await page.keyboard.press('Tab');
+        expect(await page.evaluate(() => document.activeElement === document.body ||
+          renameDialog.contains(document.activeElement))).toBe(true);
+      }
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('while renaming: the dialog stays, Send waits, then the new name lands', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      const input = await openRename(page);
+      let release;
+      const gate = new Promise((res) => { release = res; });
+      await page.route(RENAME_URL, async (route) => { await gate; await route.continue(); });
+      await input.fill('new.txt');
+      await input.press('Enter');
+      await expect(page.locator('#rename-dialog .rename-submit')).toHaveText('Renaming…');
+      await expect(page.locator('#rename-dialog .rename-cancel')).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await page.mouse.click(30, 100);
+      await expect(dialog(page)).toHaveCount(1);
+      await expect(page.locator('#btn-send')).toBeDisabled();
+      await page.evaluate(() => handleSend()); // Enter in the composer ends here
+      await expect(page.locator('.bubble.user')).toHaveCount(0);
+      release();
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(stagedName(page)).toHaveText('new.txt');
+      await expect(page.locator('#btn-send')).toBeEnabled();
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('a refused rename is shown and can be retried', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      const input = await openRename(page);
+      await page.route(RENAME_URL, (route) => route.fulfill({ status: 400, body: 'That name cannot be used' }));
+      await input.fill('new.txt');
+      await input.press('Enter');
+      await expect(page.locator('#rename-dialog .rename-error')).toHaveText('That name cannot be used');
+      await expect(page.locator('#btn-send')).toBeEnabled();
+      await page.unroute(RENAME_URL);
+      await input.press('Enter');
+      await expect(stagedName(page)).toHaveText('new.txt');
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('a lost answer is looked up: the file ends with the path the server has', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      const input = await openRename(page);
+      let first = true;
+      await page.route(RENAME_URL, async (route) => {
+        if (!first) return route.continue();
+        first = false;
+        await route.fetch(); // the server renames...
+        await route.abort(); // ...but the answer never arrives
+      });
+      await input.fill('new.txt');
+      await input.press('Enter');
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(stagedName(page)).toHaveText('new.txt');
+      const f = await fileOnDisk(page);
+      expect(f.saved).toMatch(/-new\.txt$/);
+      expect(f.exists).toBe(true);
+    } finally { await context.close().catch(() => {}); }
+  });
+
+  test('no answer at all: it times out, can be left, and Send unlocks once known', async () => {
+    const { context, page } = await openPage();
+    try {
+      await ready(page, server.url);
+      const input = await openRename(page);
+      await page.evaluate(() => { RENAME_TIMEOUT_MS = 300; RENAME_RECHECK_MS = 300; });
+      await page.route(RENAME_URL, () => {}); // swallowed
+      await input.fill('new.txt');
+      await input.press('Enter');
+      await expect(page.locator('#rename-dialog .rename-error')).toContainText('Still checking', { timeout: 5000 });
+      await page.locator('#rename-dialog .rename-cancel').click();
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(page.locator('#btn-send')).toBeDisabled();
+      await page.locator('#file-staging .file-chip').click();
+      await expect(page.locator('#chip-menu .chip-menu-rename')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await page.unroute(RENAME_URL);
+      await expect(page.locator('#btn-send')).toBeEnabled({ timeout: 5000 });
+      await expect(stagedName(page)).toHaveText('pasted-30-lines.txt');
+      expect((await fileOnDisk(page)).exists).toBe(true);
     } finally { await context.close().catch(() => {}); }
   });
 });

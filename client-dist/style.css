@@ -1353,7 +1353,14 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   font-size: 0.85rem;
   text-align: left;
   padding: 0.5rem 0.75rem;
+  min-height: 44px; /* a fingertip */
   cursor: pointer;
+}
+
+#chip-menu .chip-menu-separator {
+  height: 1px;
+  margin: 0.5rem 0.25rem;
+  background: var(--text-muted); /* --border-primary is this menu's own shade in dark mode */
 }
 
 #chip-menu .chip-menu-item:hover,
@@ -1364,6 +1371,88 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
 
 #chip-menu .chip-menu-delete {
   color: #ef4444;
+}
+
+#chip-menu .chip-menu-delete.armed {
+  background: #dc2626;
+  color: #fff;
+}
+
+#rename-dialog {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0; /* the box's own area is .rename-body; a press on the dialog is outside */
+  width: min(20rem, calc(100vw - 8px));
+  box-sizing: border-box;
+  border: none;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+#rename-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+#rename-dialog .rename-body {
+  padding: 0.5rem;
+}
+
+#rename-dialog .rename-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--text-muted);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px; /* smaller makes iOS zoom the page on focus */
+}
+
+#rename-dialog .rename-error {
+  color: #ef4444;
+  font-size: 0.75rem;
+}
+
+#rename-dialog .rename-error:not(:empty) {
+  padding: 0.35rem 0.25rem 0;
+}
+
+#rename-dialog .rename-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+#rename-dialog .rename-buttons button {
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+#rename-dialog .rename-buttons button:hover:not(:disabled),
+#rename-dialog .rename-buttons button:focus-visible {
+  background: var(--bg-secondary);
+}
+
+#rename-dialog .rename-buttons button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+#rename-dialog .rename-buttons .rename-submit {
+  font-weight: 600;
 }
 
 /* Offers for a multi-line paste that stayed inline: make it an attachment
