@@ -801,6 +801,7 @@ func (eb *EventBus) ResetLog() {
 
 // Publish sends an event to all subscribers and appends to the event log.
 func (eb *EventBus) Publish(event Event) {
+	event, _ = secrets.redactEvent(event)
 	if event.Timestamp == 0 {
 		event.Timestamp = time.Now().UnixMilli()
 	}
@@ -834,7 +835,7 @@ func (eb *EventBus) Publish(event Event) {
 
 // LogUserMessage appends a user message event to the log for reconnect replay.
 func (eb *EventBus) LogUserMessage(text string, files []FileRef) {
-	evt := Event{Type: "userMessage", Text: text, Files: files, Timestamp: time.Now().UnixMilli()}
+	evt, _ := secrets.redactEvent(Event{Type: "userMessage", Text: text, Files: files, Timestamp: time.Now().UnixMilli()})
 	stored := annotateFilePaths(evt)
 	eb.mu.Lock()
 	eb.eventLog = append(eb.eventLog, stored)

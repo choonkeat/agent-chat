@@ -1109,11 +1109,11 @@ func TestEveryAgentChatToolProvesPreviousDelivery(t *testing.T) {
 		return true
 	})
 
-	// All nine agent-chat tools: send_message, send_verbal_reply,
+	// All ten agent-chat tools: send_message, send_verbal_reply,
 	// send_progress, send_verbal_progress, check_messages, set_chat_title,
-	// chatlog_close, chatlog_optout, export_chat_md.
-	if handlers != 9 {
-		t.Errorf("found %d agent-chat tool handlers, want 9 — a new tool must prove delivery too", handlers)
+	// chatlog_close, chatlog_optout, export_chat_md, request_secret.
+	if handlers != 10 {
+		t.Errorf("found %d agent-chat tool handlers, want 10 — a new tool must prove delivery too", handlers)
 	}
 }
 
