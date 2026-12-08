@@ -5624,6 +5624,10 @@ function connect() {
         console.log('[' + ts() + '] unsend failed for id=' + data.id + ' (agent already read it)');
         break;
 
+      case 'secretPending':
+        if (window.handleSecretPending) window.handleSecretPending(data.requests);
+        break;
+
       case 'exportRequest':
         // Server is requesting a self-contained HTML export. Build it and
         // POST back; the server writes it to the agent's target path.

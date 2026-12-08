@@ -225,6 +225,7 @@ var channelInterceptorRef *channelInterceptor
 func mainUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: agent-chat [flags]                      run the chat server (MCP over stdio + web UI)")
 	fmt.Fprintln(w, "       agent-chat wrap [flags] -- <command>    relay a stdio MCP server, showing its MCP Apps pages in the chat")
+	fmt.Fprintln(w, "       agent-chat with-secret NAME -- <command> run a command with a secret the user typed in the chat")
 	fmt.Fprintln(w, "       agent-chat migrate-chatlogs [flags]     move a flat chat archive into month folders")
 	fmt.Fprintln(w, "\nflags:")
 	orig := flag.CommandLine.Output()
@@ -284,6 +285,10 @@ func main() {
 	// touch the chat server's state, so it exits before any of it is set up.
 	if len(os.Args) > 1 && os.Args[1] == "wrap" {
 		os.Exit(runWrap(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "with-secret" {
+		os.Exit(runWithSecret(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 
 	flag.Usage = func() { mainUsage(flag.CommandLine.Output()) }
@@ -505,6 +510,7 @@ func startHTTPServer(mcpServer *mcp.Server) (string, net.Listener, error) {
 	mux.HandleFunc(mcpAppCallsPath+"/", handleMcpAppCallResult)
 	mux.HandleFunc(mcpAppCallPath, handleMcpAppCall)
 	mux.HandleFunc("/api/mcp-app/allow", handleMcpAppAllow)
+	mux.HandleFunc(secretPath, handleSecret)
 	mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(uploadDir))))
 	// Serve index.html with inlined config (replaces the old /config.js endpoint).
 	// This avoids relative-path resolution failures when the page is served
@@ -549,6 +555,10 @@ func startHTTPServer(mcpServer *mcp.Server) (string, net.Listener, error) {
 	// Where `agent-chat wrap` finds the password for posting tool pages here.
 	if err := writeMcpAppToken(actualPort); err != nil {
 		log.Printf("agent-chat: mcp-app token not written (tool pages will be refused): %v", err)
+	}
+	// Where `agent-chat with-secret` fetches secrets (secretsock.go).
+	if err := listenSecretSocket(actualPort); err != nil {
+		log.Printf("agent-chat: secret socket not started (with-secret will fail): %v", err)
 	}
 	go func() {
 		http.Serve(ln, mux)
@@ -806,6 +816,8 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// (e.g. exportRequest) reach this connection.
 	bus.SubscribeTransient(writeCh)
 	defer bus.UnsubscribeTransient(writeCh)
+	// A page opened or reconnected while the agent waits for a secret.
+	writeCh <- secrets.pendingMessage()
 
 	// Forward events to WebSocket client. This goroutine is the SOLE writer to
 	// conn once it starts (gorilla/websocket forbids concurrent writes), so the

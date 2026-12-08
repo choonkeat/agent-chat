@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -671,6 +672,48 @@ func registerTools(server *mcp.Server, bus *EventBus) {
 				&mcp.TextContent{Text: result},
 			},
 		}, nil, nil
+	})
+
+	type RequestSecretParams struct {
+		Name   string `json:"name" jsonschema:"Environment variable name the command will read, capital letters, digits and _ (e.g. STRIPE_KEY)"`
+		Reason string `json:"reason" jsonschema:"One short plain sentence shown to the user: what you need it for"`
+	}
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "request_secret",
+		Description: "Ask the user for a secret (API key, password, private key). Use this instead of asking them to type it in the chat. A pop-up takes the value; it is kept in agent-chat's memory until agent-chat stops and is NEVER returned to you. Blocks until the user saves or cancels. The result gives the `agent-chat with-secret NAME -- command` line that runs one command with the secret as environment variable NAME and hides exact copies of it in the output. Do not print, encode, or write the secret to a file. Ask again with the same name to replace it.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, params *RequestSecretParams) (*mcp.CallToolResult, any, error) {
+		bus.ProveDelivery()
+		bus.CancelActiveWait()
+		bus.AckLimbo()
+		// Neither the bad name nor the reason is echoed in an error.
+		if !validSecretName(params.Name) {
+			return nil, nil, errors.New("name must start with a capital letter and use only capital letters, digits and _ (max 64)")
+		}
+		reason := strings.TrimSpace(params.Reason)
+		if reason == "" || len(reason) > secretMaxReason {
+			return nil, nil, fmt.Errorf("reason is required, at most %d characters", secretMaxReason)
+		}
+		if err := ensureHTTPServer(); err != nil {
+			return nil, nil, fmt.Errorf("failed to start chat server: %w", err)
+		}
+		stopKeepalive := keepaliveForRequest(ctx, req, "waiting for the user to enter a secret")
+		defer stopKeepalive()
+		if err := bus.WaitForSubscriber(ctx); err != nil {
+			return nil, nil, fmt.Errorf("waiting for browser: %w", err)
+		}
+		r := secrets.request(params.Name, reason)
+		bus.PublishTransient(secrets.pendingMessage())
+		saved, err := secrets.wait(ctx, r)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the pop-up is still open; call request_secret again with the same name to keep waiting: %w", err)
+		}
+		text := params.Name + " was not provided: the user pressed Cancel. Do not ask again unless they say so."
+		if saved {
+			text = params.Name + " is saved. You cannot see it. Run a command with it like this:\n" + withSecretLine(params.Name) +
+				"\nThe command reads it as the environment variable " + params.Name + "; use single quotes so your own shell does not expand it."
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 	})
 
 	type SetChatTitleParams struct {

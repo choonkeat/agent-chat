@@ -47,10 +47,46 @@ Agent (Claude, etc.)
 | `send_progress` | Send a non-blocking progress update. |
 | `send_verbal_progress` | Send a non-blocking spoken progress update. |
 | `check_messages` | Non-blocking check for queued user messages. |
+| `request_secret` | Ask the user for a secret (API key, password, private key) in a pop-up. The value never comes back to the agent; see [Secrets](#secrets). |
 | `set_chat_title` | Name the streaming chat-log export (see below): renames the auto-written `…-untitled.md` to `…-{slugified-title}.md` and rewrites its header. Call again anytime to rename; also re-enables the export after `chatlog_optout`. |
 | `chatlog_close` | Close out the streaming chat-log export for a clean git commit: freezes this session's `.md` (kept, unlike `chatlog_optout`), regenerates `index.html`, and returns the exact paths to `git add` (gitignored generated files left out). Requires a `title` while the file is still untitled; never renames an already-titled file. `set_chat_title` re-opens with a full-history backfill. |
 | `chatlog_optout` | Stop the streaming chat-log export for this session and delete its `.md` (assets are left — content-sha names may be shared; `index.html` regenerated). |
 | `export_chat_md` | Manually export the current chat as a markdown file (script-style `**USER**` / `**AGENT**` markers that render as iMessage-style left/right bubbles via a sibling `index.html` and as a normal markdown doc on GitHub/GitLab). Writes `./agent-chats/YYYY-MM-DD-NN-{title}.md`, archives attachments to `./agent-chats/assets/` per `AGENT_CHAT_EXPORT_ASSETS` (or its `assets` param; default `none` = placeholders), refreshes `viewer.css` / `viewer.js`, and regenerates the chat-archive `index.html`. The manual escape hatch when the streaming export (below) is enabled. |
+
+## Secrets
+
+The agent calls `request_secret` with a name and a reason. A pop-up over the
+chat takes the value, hidden as dots, several lines allowed. The value is kept
+in agent-chat's memory until agent-chat stops. It is never put in the chat, the
+chat log, the event log or the tool result. The agent then runs one command
+with it:
+
+```
+agent-chat with-secret STRIPE_KEY -- sh -c 'curl -H "Authorization: Bearer $STRIPE_KEY" https://api.stripe.com/v1/balance'
+```
+
+The command gets the secret as an environment variable, and exact copies of it
+(for a multi-line secret, also each line of 8 or more characters) are replaced
+with `[STRIPE_KEY hidden]` in what it prints.
+
+`with-secret` fetches the value from agent-chat over a socket file that only
+your account can open, not over the chat port. On Linux and macOS, agent-chat
+also checks which program is asking and answers only programs started by its
+own agent: agent-chat's session leader, normally the agent itself. Agents in
+other sessions on the same machine are refused. On Windows the socket file is
+the only check.
+
+When agent-chat is started by something other than the agent, it takes that
+starter as its agent. In swe-swe's MCP-less mode (`--without-mcp`), swe-swe
+starts agent-chat, so every swe-swe session passes the check, and on a host
+install anything else started from the same terminal as swe-swe may pass too.
+Other user accounts are still refused by the socket file. If agent-chat leads
+its own session (started with `setsid`), it gives secrets to no one.
+
+This prevents accidental leaks, not deliberate ones. The agent runs as the same
+user, so it can have a command write the secret to a file, send it somewhere or
+print it in a changed form. Prefer a secret you can rotate or a key with
+limited scope, and open the chat over https when it is not on your own machine.
 
 ## Chat commands
 

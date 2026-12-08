@@ -1819,3 +1819,51 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   color: var(--text-primary);
   cursor: pointer;
 }
+
+/* --- Secret pop-up (secret.js) --- */
+
+#secret-dialog {
+  margin: auto;
+  width: calc(100% - 2rem);
+  max-width: 460px;
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+}
+#secret-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+#secret-dialog form { display: flex; flex-direction: column; gap: 12px; }
+#secret-dialog h2 { font-size: 1rem; overflow-wrap: anywhere; }
+#secret-dialog p { color: var(--text-secondary); line-height: 1.45; overflow-wrap: anywhere; }
+#secret-dialog code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+#secret-value {
+  width: 100%;
+  min-height: 104px;
+  resize: vertical;
+  padding: 10px;
+  -webkit-text-security: disc;
+  border: 1px solid var(--border-secondary);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  /* 16px: below that, iOS zooms the page on focus. */
+  font: 16px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#secret-dialog .secret-note { font-size: 0.8rem; }
+#secret-dialog .secret-warn { color: #d97706; }
+.secret-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.secret-actions button {
+  padding: 8px 16px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+#secret-save { background: #2563eb; border-color: #2563eb; color: #fff; }
+.secret-actions button:disabled { opacity: 0.45; cursor: default; }
