@@ -160,3 +160,25 @@ test('a paste outside the text box never reaches the chat', async () => {
   await page.waitForTimeout(1200);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('fake-Secret');
 });
+
+// A short screen (or a phone keyboard) makes the pop-up scroll; Cancel and
+// Save must stay on screen without scrolling to them.
+test('Cancel and Save stay in view on a short screen', async () => {
+  await page.setViewportSize({ width: 360, height: 300 });
+  requestSecret('K', 'a long reason '.repeat(30)).catch(() => {});
+  await expect(page.locator('#secret-dialog')).toBeVisible();
+  const inView = () => page.evaluate(() => {
+    const d = document.getElementById('secret-dialog').getBoundingClientRect();
+    return ['secret-cancel', 'secret-save'].every((id) => {
+      const b = document.getElementById(id).getBoundingClientRect();
+      return b.top >= d.top && b.bottom <= d.bottom && b.bottom <= window.innerHeight;
+    });
+  });
+  expect(await page.evaluate(() => {
+    const d = document.getElementById('secret-dialog');
+    return d.scrollHeight > d.clientHeight;
+  })).toBe(true);
+  expect(await inView()).toBe(true);
+  await page.evaluate(() => { document.getElementById('secret-dialog').scrollTop = 99999; });
+  expect(await inView()).toBe(true);
+});
