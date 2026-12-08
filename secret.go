@@ -11,6 +11,8 @@ package main
 //
 // This prevents accidental leaks. It does not stop an agent that sets out to
 // read the value: the agent runs as the same user and can run with-secret.
+//
+// Saved values are also hidden in the chat's record (redact.go).
 
 import (
 	"context"
@@ -21,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 )
@@ -52,6 +55,8 @@ type secretStore struct {
 	mu      sync.Mutex
 	values  map[string]string
 	pending []*secretRequest
+	// redactor hides the saved values in what the bus publishes (redact.go).
+	redactor atomic.Pointer[strings.Replacer]
 }
 
 func newSecretStore() *secretStore {
@@ -108,6 +113,7 @@ func (s *secretStore) answer(id string, value *string) (name string, heard bool,
 		s.pending = append(s.pending[:i:i], s.pending[i+1:]...)
 		if value != nil {
 			s.values[r.Name] = *value
+			s.rebuildRedactor()
 			r.saved = true
 		}
 		close(r.done)
@@ -198,6 +204,9 @@ func handleSecret(w http.ResponseWriter, r *http.Request) {
 		outcome = name + " provided"
 	}
 	bus.Publish(Event{Type: "agentMessage", Text: outcome})
+	if value != nil {
+		hidePastCopies(name)
+	}
 	if !heard {
 		bus.AddAgentNote("The call that asked for it had ended, but the user has now answered the pop-up: " + outcome + ".")
 	}

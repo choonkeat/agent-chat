@@ -15,6 +15,7 @@
     '<p>Reason: <span id="secret-reason"></span></p>' +
     '<textarea id="secret-value" aria-label="Secret value" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="Enter your secret here.&#10;Multiple lines are accepted too."></textarea>' +
     '<p class="secret-note">Not added to the chat or its saved log. The agent can still read it, so prefer a secret that can be rotated or a key that has limited scope.</p>' +
+    '<p class="secret-note secret-warn" id="secret-short" hidden>Shorter than 8 characters, so copies of it in the chat will not be hidden.</p>' +
     '<p class="secret-note secret-warn" id="secret-insecure" hidden>This page is not on an encrypted connection (https), so others on the network could read what you send.</p>' +
     '<p class="secret-note secret-warn" id="secret-error" role="alert" hidden></p>' +
     '<div class="secret-actions">' +
@@ -32,6 +33,7 @@
     el('secret-save').disabled = true;
     el('secret-cancel').disabled = false;
     el('secret-error').hidden = true;
+    el('secret-short').hidden = true;
   }
 
   function render() {
@@ -84,8 +86,14 @@
     });
   }
 
+  // Matches redactMinLen in redact.go.
+  function checkShort() {
+    var n = value.value.trim().length;
+    el('secret-short').hidden = !(n > 0 && n < 8);
+  }
   value.addEventListener('input', function () {
     el('secret-save').disabled = !value.value.trim();
+    checkShort();
   });
   el('secret-cancel').addEventListener('click', function () {
     if (shown) send({ id: shown.id, cancel: true });

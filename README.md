@@ -69,6 +69,17 @@ The command gets the secret as an environment variable, and exact copies of it
 (for a multi-line secret, also each line of 8 or more characters) are replaced
 with `[STRIPE_KEY hidden]` in what it prints.
 
+The chat hides saved secrets too. Any message that contains one, from the agent
+or the user, is shown and recorded with `[STRIPE_KEY hidden]` instead: on screen,
+in the event log, in the streamed chat log and so in exports and downloads. Its
+base64 and URL-encoded forms are hidden as well. If the secret was already in
+the chat before it was saved, saving it cleans those earlier copies, reloads
+open pages and posts a note: copies already committed, downloaded or exported
+are not changed, so rotate it. Not covered: secrets shorter than 8 characters
+(the pop-up says so), other changed forms, attachments, and tool pages' own
+content. The agent still receives what the user typed. After agent-chat
+restarts it has forgotten the secret, so it can no longer hide new copies.
+
 `with-secret` fetches the value from agent-chat over a socket file that only
 your account can open, not over the chat port. It sits in agent-chat's cache
 folder, or in a private `agent-chat-<user id>` folder in the temp folder when the

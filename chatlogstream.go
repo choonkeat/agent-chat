@@ -40,6 +40,7 @@ type chatLogStream struct {
 	imageMap map[string]string // upload path -> ./assets/... relative URL, or a placeholder (see assetPlaceholder)
 	assets   assetMode         // what to do with attachments; chatAssetMode at creation
 	f        *os.File          // O_APPEND handle
+	lastSeq  int64             // highest Seq a Rewrite already wrote; HandleEvent skips up to it
 	stopped  bool              // chatlog_optout / chatlog_close
 	optedOut bool              // chatlog_optout specifically: the .md was deleted
 
@@ -539,6 +540,11 @@ func (s *chatLogStream) HandleEvent(e Event) {
 	default:
 		return
 	}
+	if e.Seq != 0 && e.Seq <= s.lastSeq {
+		return // already in the file a Rewrite made (redact.go)
+	}
+	// Published before a secret was saved, and still on its way here.
+	e, _ = secrets.redactEvent(e)
 	if len(e.Files) > 0 {
 		warnings, err := writeEventAttachments(e, exportAssetsDir(s.mdPath), s.meta.Date, s.meta.Index, s.assets, &s.assetN, s.imageMap)
 		for _, w := range warnings {

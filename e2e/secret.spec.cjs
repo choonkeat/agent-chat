@@ -182,3 +182,32 @@ test('Cancel and Save stay in view on a short screen', async () => {
   await page.evaluate(() => { document.getElementById('secret-dialog').scrollTop = 99999; });
   expect(await inView()).toBe(true);
 });
+
+// The user pasted the key into the chat first, then the agent asked for it.
+// Saving it hides the earlier copy on screen, in the history file and in the
+// streamed chat log, and the chat says to rotate it.
+test('saving hides a copy already in the chat', async () => {
+  const early = 'fake-Secret-early-9c2';
+  await page.locator('#chat-input').fill('here is my key ' + early);
+  await page.locator('#chat-input').press('Enter');
+  await expect(page.locator('.bubble.user', { hasText: early })).toBeVisible();
+
+  requestSecret('K', 'why').catch(() => {});
+  const value = page.locator('#secret-value');
+  await expect(value).toBeFocused();
+  await value.pressSequentially('short');
+  await expect(page.locator('#secret-short')).toBeVisible();
+  await value.fill(early);
+  await expect(page.locator('#secret-short')).toBeHidden();
+  await page.locator('#secret-save').click();
+
+  // The page reloads itself with the cleaned history.
+  await expect(page.locator('.bubble.user', { hasText: 'here is my key [K hidden]' })).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('.bubble.agent', { hasText: 'rotate' })).toBeVisible();
+  expect(await page.content()).not.toContain(early);
+  const files = filesUnder(server.dir);
+  expect(files.some((f) => f.endsWith('.md'))).toBe(true);
+  for (const f of files) {
+    expect(fs.readFileSync(f, 'utf8').includes(early), `still in ${f}`).toBe(false);
+  }
+});

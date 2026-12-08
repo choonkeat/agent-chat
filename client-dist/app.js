@@ -5628,6 +5628,12 @@ function connect() {
         if (window.handleSecretPending) window.handleSecretPending(data.requests);
         break;
 
+      case 'historyRedacted':
+        // A secret just saved was already in earlier messages; the server
+        // has hidden it there (redact.go). Reload to show the cleaned history.
+        location.reload();
+        break;
+
       case 'exportRequest':
         // Server is requesting a self-contained HTML export. Build it and
         // POST back; the server writes it to the agent's target path.
