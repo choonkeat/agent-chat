@@ -20,17 +20,47 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 )
 
 const secretTakePath = "/api/secret/take"
 
+// maxSocketPath is the longest socket file path every supported system
+// takes: macOS allows 104 bytes including the ending zero, Linux 108.
+const maxSocketPath = 103
+
+// secretSocketPath is where the socket for port lives: in agent-chat's cache
+// folder, or, when that path is too long for a socket, in a folder of this
+// account's own inside the temp folder.
 func secretSocketPath(port int) (string, error) {
 	base, err := mcpAppBaseDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "secret-sockets", strconv.Itoa(port)+".sock"), nil
+	name := strconv.Itoa(port) + ".sock"
+	if p := filepath.Join(base, "secret-sockets", name); len(p) <= maxSocketPath {
+		return p, nil
+	}
+	p := filepath.Join(os.TempDir(), "agent-chat-"+strconv.Itoa(os.Getuid()), name)
+	if len(p) > maxSocketPath {
+		return "", errors.New("the cache and temp folder paths are too long for the secret socket; set TMPDIR to a short folder")
+	}
+	return p, nil
+}
+
+// checkSocketDir makes sure dir is a real folder (not a link), owned by this
+// account and open to no one else. The temp folder is shared, so a folder
+// someone else put there first must never be used.
+func checkSocketDir(dir string) error {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() || !ownedByMe(fi) || (runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0) {
+		return fmt.Errorf("%s is not a private folder of this account; remove it and restart agent-chat", dir)
+	}
+	return nil
 }
 
 // secretAgent is the process whose descendants may take a secret: the leader
@@ -76,7 +106,10 @@ func listenSecretSocket(port int) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if fi, err := os.Lstat(dir); err == nil && fi.IsDir() && ownedByMe(fi) {
+		os.Chmod(dir, 0o700) // an older agent-chat may have made it 0755
+	}
+	if err := checkSocketDir(dir); err != nil {
 		return err
 	}
 	os.Remove(path)
@@ -147,6 +180,9 @@ func socketClient(port int) (*http.Client, error) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("no agent-chat is running on port %d", port)
+	}
+	if err := checkSocketDir(filepath.Dir(path)); err != nil {
+		return nil, err
 	}
 	return &http.Client{Transport: &http.Transport{
 		Proxy: nil,

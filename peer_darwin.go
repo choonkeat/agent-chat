@@ -2,6 +2,8 @@ package main
 
 import (
 	"net"
+	"os"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -48,4 +50,9 @@ func sessionLeader() int {
 		return 0
 	}
 	return sid
+}
+
+func ownedByMe(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
 }

@@ -331,3 +331,68 @@ func TestWithSecretDoesNotHangOnBackgroundProcess(t *testing.T) {
 		t.Fatalf("code %d after %v: %q %q", code, time.Since(start), out.String(), errOut.String())
 	}
 }
+
+// useLongCacheDir points the cache at a folder so deep that a socket file
+// under it is past the system's limit (about 104 bytes), and the temp folder
+// at a short fresh one.
+func useLongCacheDir(t *testing.T) (tmp string) {
+	t.Helper()
+	long := filepath.Join(t.TempDir(), strings.Repeat("a-very-long-home-folder-name", 5))
+	orig := mcpAppBaseDir
+	mcpAppBaseDir = func() (string, error) { return long, nil }
+	t.Cleanup(func() { mcpAppBaseDir = orig })
+	tmp, err := os.MkdirTemp("/tmp", "ac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tmp) })
+	t.Setenv("TMPDIR", tmp)
+	return tmp
+}
+
+// A long home or cache path must not break with-secret: the socket moves to a
+// private folder in the temp folder.
+func TestWithSecretLongCachePath(t *testing.T) {
+	withFreshSecrets(t)
+	tmp := useLongCacheDir(t)
+	port := startTakeServer(t)
+	saveForTest("K", fakeSecret)
+	var out, errOut bytes.Buffer
+	if code := runWithSecret([]string{"--port", port, "K", "--", "sh", "-c", `printf %s "${#K}"`}, nil, &out, &errOut); code != 0 {
+		t.Fatalf("code %d: %s", code, errOut.String())
+	}
+	if out.String() != "19" {
+		t.Errorf("stdout %q", out.String())
+	}
+	p, err := secretSocketPath(testSocketPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(p, tmp) {
+		t.Errorf("socket at %s, want under %s", p, tmp)
+	}
+	fi, err := os.Lstat(filepath.Dir(p))
+	if err != nil || fi.Mode()&os.ModeType != os.ModeDir || fi.Mode().Perm() != 0o700 {
+		t.Errorf("socket folder %v %v", fi, err)
+	}
+}
+
+// The temp folder is shared: a folder someone else put at the fallback path
+// (here a link to elsewhere) is refused, never used.
+func TestSecretSocketRefusesPlantedFolder(t *testing.T) {
+	tmp := useLongCacheDir(t)
+	elsewhere := t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(tmp, "agent-chat-"+strconv.Itoa(os.Getuid()))); err != nil {
+		t.Fatal(err)
+	}
+	testSocketPort++
+	if err := listenSecretSocket(testSocketPort); err == nil {
+		t.Fatal("listened in a planted folder")
+	}
+	if _, err := socketClient(testSocketPort); err == nil {
+		t.Fatal("client trusted a planted folder")
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("wrote into the planted folder: %v", entries)
+	}
+}
