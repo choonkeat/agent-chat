@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lo-fi - Upload file box: five states</title>
+<!-- Source: /swe-swe:mockup-lo-fi -- lo-fi wireframe. Deliberately rough; do not polish. -->
+<style>
+  :root{
+    --ink:#141414;        /* text */
+    --paper:#f7f6f2;      /* off-white */
+    --grey:#8b8b86;       /* label grey */
+    --line:#9a9a94;       /* box lines */
+    --grey-lite:#e2e1db;  /* placeholder fill */
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
+    padding:28px 24px 80px;
+    line-height:1.35;
+  }
+  .sheet{max-width:1000px;margin:0 auto;}
+  .sheet > h1{font-size:21px;margin:0 0 4px;}
+  .sheet > .caption{font-size:13px;color:#555;margin:0 0 22px;}
+
+  /* --- plain box: the wireframe building block --- */
+  .box{
+    border:1px solid var(--line);
+    border-radius:3px;
+    background:#fff;
+    padding:14px 16px;
+  }
+  .label{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--grey);}
+  .title{font-weight:600;font-size:14px;margin:2px 0 10px;}
+
+  /* --- scribble = "text we are NOT specifying yet" --- */
+  .scribble{height:9px;background:var(--grey-lite);border:1px dashed #cfcec8;border-radius:2px;margin:7px 0;}
+  .scribble.short{width:45%;}
+  .scribble.mid{width:70%;}
+  .scribble.long{width:92%;}
+
+  /* --- button: a thin box with a verb, no colour --- */
+  .btn{
+    display:inline-block;border:1px solid var(--line);border-radius:3px;
+    padding:9px 18px;font-weight:600;font-size:14px;background:#fff;text-align:center;
+  }
+  .btn.filled{background:var(--ink);color:var(--paper);border-color:var(--ink);}  /* the single primary action */
+
+  /* --- input: an underline / dashed block with a hint, never a real field --- */
+  .input{border:0;border-bottom:1px solid var(--line);min-width:160px;
+         padding:2px 2px 6px;color:var(--grey);font-size:13px;}
+
+  /* --- margin note (plain, greyscale) --- */
+  .note{font-size:12px;color:#555;}
+
+  /* --- flow primitives (for workflow / journey sketches) --- */
+  .flow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;}
+  .node{min-width:118px;max-width:118px;}
+  .arrow{font-size:16px;color:var(--grey);flex:0 0 auto;}
+  .diamond{
+    min-width:96px;max-width:96px;height:96px;
+    display:flex;align-items:center;justify-content:center;text-align:center;
+    font-weight:600;font-size:12px;background:#fff;
+    border:1px solid var(--line);transform:rotate(45deg);border-radius:3px;
+  }
+  .diamond > span{transform:rotate(-45deg);display:block;}
+  .branches{display:flex;flex-wrap:wrap;gap:14px;margin-top:14px;font-size:12px;color:#333;}
+
+  /* --- sketch-specific: the file box, drawn plainly --- */
+  .chip{position:relative;display:flex;align-items:center;gap:8px;width:230px;height:46px;
+        padding:4px 8px 4px 4px;border:1px solid var(--line);border-radius:3px;background:#fff;overflow:hidden;}
+  .chip.dashed{border-style:dashed;}
+  .chip .fill{position:absolute;left:0;top:0;bottom:0;background:var(--grey-lite);}
+  .chip .thumb{position:relative;width:36px;height:36px;border:1px solid var(--line);background:#fff;
+               display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--grey);flex:0 0 auto;}
+  .chip .name{position:relative;flex:1;min-width:0;}
+  .chip .name .scribble{margin:0;}
+  .chip.dim .name .scribble{opacity:.45;}
+  .chip .end{position:relative;flex:0 0 auto;font-size:12px;font-weight:600;min-width:52px;text-align:right;}
+  .chip .hatch{position:absolute;top:0;bottom:0;right:0;
+               background:repeating-linear-gradient(45deg,transparent 0 5px,#d6d5cf 5px 6px);}
+  .row{display:grid;grid-template-columns:150px 250px 1fr;gap:16px;align-items:center;
+       padding:12px 0;border-bottom:1px dashed #cfcec8;}
+  .row:last-child{border-bottom:0;}
+  .row .title{margin:0;}
+  .compare{display:flex;gap:24px;flex-wrap:wrap;margin-top:8px;}
+</style>
+</head>
+<body>
+<div class="sheet">
+  <h1>Upload file box: five states</h1>
+  <p class="caption">Lo-fi wireframe -- rough on purpose. Structure &amp; flow only.</p>
+
+  <div class="box" style="margin-bottom:22px">
+    <div class="label">The problem today</div>
+    <div class="compare">
+      <div>
+        <div class="chip"><div class="thumb">&#9654;</div><div class="name"><div class="scribble long"></div></div><div class="end">&#9662;</div></div>
+        <p class="note">Starting, 0% filled</p>
+      </div>
+      <div>
+        <div class="chip"><div class="thumb">&#9654;</div><div class="name"><div class="scribble long"></div></div><div class="end">&#9662;</div></div>
+        <p class="note">Done</p>
+      </div>
+    </div>
+    <p class="note">The two look the same. The percent sits in the name and gets cut off ("IMG_5532.mo&hellip;").</p>
+  </div>
+
+  <div class="box">
+    <div class="label">Proposed: what changes between states</div>
+    <p class="note">The right-hand end is its own spot, never cut off. The outline is dashed while the file is on its way and solid once it has arrived.</p>
+
+    <div class="row">
+      <div><div class="title">1. Starting</div><div class="note">just attached</div></div>
+      <div class="chip dashed dim"><div class="thumb">&#9654;</div><div class="name"><div class="scribble long"></div></div><div class="end">0%</div></div>
+      <div class="note">Dashed outline and dim name say "not here yet". The fill starts moving within the first second, because it now counts bytes as they go, not just whole 5 MB pieces.</div>
+    </div>
+
+    <div class="row">
+      <div><div class="title">2. Uploading</div><div class="note">bytes moving</div></div>
+      <div class="chip dashed dim"><div class="fill" style="width:55%"></div><div class="thumb">&#9654;</div><div class="name"><div class="scribble long"></div></div><div class="end">55%</div></div>
+      <div class="note">The fill grows left to right, and the number counts up.</div>
+    </div>
+
+    <div class="row">
+      <div><div class="title">3. Stuck</div><div class="note">nothing moved for a while</div></div>
+      <div class="chip dashed dim"><div class="fill" style="width:40%"></div><div class="hatch" style="left:40%"></div><div class="thumb">&#9654;</div><div class="name"><div class="scribble long"></div></div><div class="end">retry 2/8</div></div>
+      <div class="note">The fill stops, the empty part turns striped, and the right side says which try this is.</div>
+    </div>
+
+    <div class="row">
+      <div><div class="title">4. Done</div><div class="note">ready to send</div></div>
+      <div class="chip"><div class="thumb">&#9654;</div><div class="name"><div class="scribble long"></div></div><div class="end">&#10003; &rarr; &#9662;</div></div>
+      <div class="note">Solid outline, full-strength name. A tick shows for about 2 seconds, then becomes the &#9662; menu mark.</div>
+    </div>
+
+    <div class="row">
+      <div><div class="title">5. Failed</div><div class="note">gave up</div></div>
+      <div class="chip" style="border-width:2px"><div class="thumb">&#9654;</div><div class="name"><div class="scribble long"></div></div><div class="end">&#10007; &#9662;</div></div>
+      <div class="note">Heavier outline (red in the real app) and a cross. The reason is no longer crammed into the name: tap the box and it is the first line of the menu.</div>
+    </div>
+
+    <div class="row">
+      <div><div class="title">Tap a stuck or failed box</div><div class="note">the menu says why</div></div>
+      <div>
+        <div class="box" style="padding:8px 10px;width:230px">
+          <div class="label">Why</div>
+          <div class="note" style="margin:2px 0 8px">"no answer from the server"<br>try 8 of 8</div>
+          <div class="btn" style="display:block;margin-bottom:6px">Retry</div>
+          <div class="btn" style="display:block;margin-bottom:6px">View</div>
+          <div class="btn" style="display:block">Delete</div>
+        </div>
+        <div class="chip" style="border-width:2px;margin-top:4px"><div class="thumb">&#9654;</div><div class="name"><div class="scribble long"></div></div><div class="end">&#10007; &#9662;</div></div>
+      </div>
+      <div class="note">Retry already lives in this menu today; it stays there and moves to the top. New: a plain line above the buttons with the reason in full, not cut off, readable on a phone. While stuck (state 3) the same line shows why the last try failed, so you can see what is going on before it gives up.</div>
+    </div>
+  </div>
+
+  <div class="box" style="margin-top:22px">
+    <div class="label">How the box moves between states</div>
+    <div class="flow" style="margin-top:10px">
+      <div class="box node"><div class="title">1. Starting</div></div><div class="arrow">&rarr;</div>
+      <div class="box node"><div class="title">2. Uploading</div></div><div class="arrow">&rarr;</div>
+      <div class="box node"><div class="title">4. Done</div></div>
+    </div>
+    <div class="branches">
+      <span>2 &rarr; 3 when no bytes have moved for a while</span>
+      <span>3 &rarr; 2 when bytes move again</span>
+      <span>3 &rarr; 5 after the 8th try</span>
+      <span>5 &rarr; 1 on menu "Retry"</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>
