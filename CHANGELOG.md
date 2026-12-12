@@ -2,7 +2,7 @@
 
 All notable changes to agent-chat are documented in this file.
 
-## Unreleased
+## [0.22.0] — 2026-12-12
 
 ### Changes
 - **Rename an uploaded file.** Tap a file you have not sent yet and pick
@@ -47,6 +47,28 @@ All notable changes to agent-chat are documented in this file.
 - **"Unquote" after "Quote it",** so a quote can be taken back with a tap.
 - **Undo a quick reply added to the box.** After Shift-click, Cmd/Ctrl-click
   or long-press on a quick reply, Ctrl/Cmd+Z takes the text back out.
+- **Give the agent a password without it showing in the chat.** The agent
+  can ask for a secret (a password or key): a pop-up takes it, hidden as
+  dots, with an eye button to show what you typed. It stays only in
+  agent-chat's memory, never in the chat, its log or an export. The agent
+  runs one command with it through `agent-chat with-secret NAME -- command`,
+  and any copy of it in that command's output reads "[NAME hidden]". Only
+  programs started from the agent's own session can fetch it.
+- **Secrets are hidden wherever they turn up.** A saved secret anywhere in
+  the chat -- on screen, in the history, the log or a download -- reads
+  "[NAME hidden]", including its base64 and web-address forms. Saving one
+  also cleans copies already there, and the chat suggests changing it.
+  Secrets under 8 characters are not hidden; the pop-up says so.
+- **"Agent stuck?" link.** When a message has gone unread for a minute, a
+  link to the agent's terminal shows beside the loading dots, where the
+  host app turns it on.
+
+### Fixes
+- **The secret pop-up's Cancel and Save stay in view** on a short screen or
+  with a phone keyboard open.
+- **A message with a saved secret in it no longer sticks as unread.** It
+  stayed dim with a second copy drawn below it, and the text box stayed
+  locked, until the page was reloaded.
 
 ## [0.21.1] — 2026-11-28
 
