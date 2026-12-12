@@ -845,6 +845,44 @@ function renderMarkdown(text, filePaths) {
   return html;
 }
 
+// A video shows its first frame with a play button over it. The type is
+// checked first; the extension covers a file whose type the browser left empty.
+var VIDEO_EXTENSIONS = ['mp4', 'mov', 'm4v', 'webm', 'ogv'];
+
+function isVideoFile(type, name) {
+  if (type && type.indexOf('video/') === 0) return true;
+  var dot = (name || '').lastIndexOf('.');
+  return dot >= 0 && VIDEO_EXTENSIONS.indexOf(name.slice(dot + 1).toLowerCase()) >= 0;
+}
+
+// A muted, paused <video> that only fetches enough to draw a frame. "#t=0.1"
+// asks for a frame just past the start: iPhone Safari otherwise draws nothing
+// until the video is played. A browser that cannot decode the video (Chrome
+// and some iPhone .mov files) gets the "no-frame" class, which shows the name
+// on a plain box behind the same play button.
+function makeVideoThumb(src, name, className) {
+  var box = document.createElement('div');
+  box.className = className + ' video-thumb';
+  box.title = name;
+  var video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute('playsinline', '');
+  video.preload = 'metadata';
+  video.src = src + '#t=0.1';
+  video.addEventListener('error', function() { box.classList.add('no-frame'); });
+  box.appendChild(video);
+  var label = document.createElement('span');
+  label.className = 'video-thumb-name';
+  label.textContent = name;
+  box.appendChild(label);
+  var play = document.createElement('span');
+  play.className = 'video-play';
+  play.setAttribute('aria-hidden', 'true');
+  box.appendChild(play);
+  return box;
+}
+
 function renderFileAttachments(files) {
   if (!files || files.length === 0) return null;
   var container = document.createElement('div');
@@ -862,6 +900,15 @@ function renderFileAttachments(files) {
         return function() { window.open(url, '_blank'); };
       })(f.url));
       container.appendChild(img);
+    } else if (isVideoFile(f.type, f.name)) {
+      var vt = makeVideoThumb(f.url, f.name, 'file-thumb');
+      vt.setAttribute('role', 'link');
+      vt.setAttribute('tabindex', '0');
+      vt.setAttribute('aria-label', 'Play ' + f.name);
+      vt.addEventListener('click', (function(url) {
+        return function() { window.open(url, '_blank'); };
+      })(f.url));
+      container.appendChild(vt);
     } else {
       var link = document.createElement('a');
       link.className = 'file-attachment-link';
@@ -1363,16 +1410,18 @@ function addStagedFiles(fileList) {
       // Refuse before sending a byte (AGENT_CHAT_UPLOAD_MAX_MB).
       stagedFiles.push({
         file: file, name: file.name, previewUrl: null, ref: null,
-        uploading: false, uploadFailed: true, abortController: null,
+        uploading: false, uploadFailed: true, cannotRetry: true, abortController: null,
         failReason: 'too large (' + formatUploadSize(file.size) + '); limit is ' + formatUploadSize(maxBytes)
       });
       continue;
     }
     var isImage = file.type && file.type.indexOf('image/') === 0;
+    var isVideo = !isImage && isVideoFile(file.type, file.name);
     var entry = {
       file: file,
       name: file.name,
-      previewUrl: isImage ? URL.createObjectURL(file) : null,
+      previewUrl: isImage || isVideo ? URL.createObjectURL(file) : null,
+      previewVideo: isVideo,
       ref: null,
       uploading: true,
       uploadFailed: false,
@@ -1435,36 +1484,313 @@ function formatUploadSize(n) {
   return (n / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
 }
 
-function startUpload(entry, isRetry) {
+// --- SHA-256, built up piece by piece ---
+// The upload's fingerprint. Written here rather than using crypto.subtle: that
+// only exists on https:// and localhost pages, and cannot take a file in
+// pieces, so it would mean holding the whole file in memory.
+var SHA256_K = new Int32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]);
+
+function Sha256() {
+  this.h = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  this.w = new Int32Array(64);
+  this.buf = new Uint8Array(64);
+  this.bufLen = 0;
+  this.bytes = 0;
+}
+
+Sha256.prototype.block = function(d, p) {
+  var w = this.w, h = this.h, K = SHA256_K, i;
+  for (i = 0; i < 16; i++, p += 4) w[i] = (d[p] << 24) | (d[p + 1] << 16) | (d[p + 2] << 8) | d[p + 3];
+  for (i = 16; i < 64; i++) {
+    var x = w[i - 15], y = w[i - 2];
+    var s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+    var s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+    w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+  }
+  var a = h[0], b = h[1], c = h[2], e = h[4], f = h[5], g = h[6], dd = h[3], hh = h[7];
+  for (i = 0; i < 64; i++) {
+    var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+    var t1 = (hh + S1 + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+    var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+    var t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+    hh = g; g = f; f = e; e = (dd + t1) | 0; dd = c; c = b; b = a; a = (t1 + t2) | 0;
+  }
+  h[0] += a; h[1] += b; h[2] += c; h[3] += dd; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+};
+
+Sha256.prototype.update = function(data) {
+  var p = 0, n = data.length;
+  this.bytes += n;
+  if (this.bufLen) {
+    var take = Math.min(64 - this.bufLen, n);
+    this.buf.set(data.subarray(0, take), this.bufLen);
+    this.bufLen += take;
+    p = take;
+    if (this.bufLen < 64) return;
+    this.block(this.buf, 0);
+    this.bufLen = 0;
+  }
+  for (; p + 64 <= n; p += 64) this.block(data, p);
+  if (p < n) { this.buf.set(data.subarray(p), 0); this.bufLen = n - p; }
+};
+
+// The fingerprint as hex. Works on a copy, so more can still be added after.
+Sha256.prototype.hex = function() {
+  var saved = { h: new Int32Array(this.h), buf: new Uint8Array(this.buf), bufLen: this.bufLen, bytes: this.bytes };
+  var tail = new Uint8Array(this.bufLen < 56 ? 64 : 128);
+  tail.set(this.buf.subarray(0, this.bufLen));
+  tail[this.bufLen] = 0x80;
+  var hi = Math.floor(this.bytes / 0x20000000), lo = (this.bytes % 0x20000000) * 8;
+  var L = tail.length;
+  tail[L - 8] = hi >>> 24; tail[L - 7] = hi >>> 16; tail[L - 6] = hi >>> 8; tail[L - 5] = hi;
+  tail[L - 4] = lo >>> 24; tail[L - 3] = lo >>> 16; tail[L - 2] = lo >>> 8; tail[L - 1] = lo;
+  for (var p = 0; p < L; p += 64) this.block(tail, p);
+  var out = '';
+  for (var i = 0; i < 8; i++) out += ('0000000' + (this.h[i] >>> 0).toString(16)).slice(-8);
+  this.h = saved.h; this.buf = saved.buf; this.bufLen = saved.bufLen; this.bytes = saved.bytes;
+  return out;
+};
+
+// --- Uploads, in pieces ---
+// A file goes up as a series of pieces of UPLOAD_PIECE_BYTES (see
+// chunkupload.go). A failed piece is sent again on its own, with longer waits
+// between tries, so a dropped connection or a tunnel that cuts long requests
+// off costs one piece, not the upload. As the pieces go, the page builds the
+// file's SHA-256; the server checks it against what it saved before the file
+// becomes visible. Retry on a failed chip carries on from the last piece the
+// server confirmed.
+
+var UPLOAD_PIECE_BYTES = 5 * 1024 * 1024;
+var UPLOAD_PIECE_TRIES = 8;
+var UPLOAD_PIECE_TIMEOUT_MS = 2 * 60 * 1000;
+var UPLOAD_RETRY_WAITS_MS = [1000, 2000, 4000, 8000, 16000, 30000, 30000];
+
+function uploadFailure(text, final) {
+  var err = new Error(text);
+  err.final = !!final;
+  return err;
+}
+
+function abortError() {
+  var err = new Error('aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+// The reason a response gives, kept short: a proxy's HTML error page (the
+// swe-swe tunnel sends one) becomes "server returned 502".
+function responseReason(resp) {
+  return resp.text().then(function(text) {
+    text = (text || '').trim();
+    if (!text || text.charAt(0) === '<' || text.length > 200) return 'server returned ' + resp.status;
+    return text;
+  }, function() { return 'server returned ' + resp.status; });
+}
+
+function readBlob(blob) {
+  if (blob.arrayBuffer) return blob.arrayBuffer();
+  return new Promise(function(resolve, reject) {
+    var reader = new FileReader();
+    reader.onload = function() { resolve(reader.result); };
+    reader.onerror = function() { reject(reader.error); };
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+function waitFor(ms, signal) {
+  return new Promise(function(resolve, reject) {
+    if (signal && signal.aborted) { reject(abortError()); return; }
+    var timer = setTimeout(function() {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    function onAbort() { clearTimeout(timer); reject(abortError()); }
+    if (signal) signal.addEventListener('abort', onAbort);
+  });
+}
+
+// One request, given up on after UPLOAD_PIECE_TIMEOUT_MS: a request the tunnel
+// holds open without answering would otherwise wait forever.
+function fetchOnce(url, opts, signal) {
+  if (typeof AbortController === 'undefined') return fetch(url, opts);
+  var own = new AbortController();
+  var timedOut = false;
+  function onAbort() { own.abort(); }
+  if (signal) {
+    if (signal.aborted) return Promise.reject(abortError());
+    signal.addEventListener('abort', onAbort);
+  }
+  var timer = setTimeout(function() { timedOut = true; own.abort(); }, UPLOAD_PIECE_TIMEOUT_MS);
+  opts.signal = own.signal;
+  return fetch(url, opts).then(function(resp) {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+    return resp;
+  }, function(err) {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+    if (timedOut) throw new Error('no answer from the server');
+    throw err;
+  });
+}
+
+// Send a request until it gets an answer worth acting on. 2xx, 404 and 409 go
+// back to the caller; 400, 413 and 422 are final (sending again cannot help);
+// anything else (a dropped connection, a 502 from the tunnel) is retried.
+// `beforeWait` runs once per send, after the request is on its way.
+async function sendWithRetries(entry, signal, makeRequest, beforeWait) {
+  var reason = '';
+  for (var attempt = 1; attempt <= UPLOAD_PIECE_TRIES; attempt++) {
+    if (attempt > 1) {
+      setUploadNote(entry, 'retrying (' + attempt + ' of ' + UPLOAD_PIECE_TRIES + ')');
+      await waitFor(UPLOAD_RETRY_WAITS_MS[attempt - 2], signal);
+    }
+    var resp;
+    try {
+      var sending = makeRequest();
+      if (beforeWait) beforeWait();
+      resp = await sending;
+    } catch (err) {
+      if (err.name === 'AbortError' && signal && signal.aborted) throw err;
+      reason = err.message || 'connection lost';
+      continue;
+    }
+    if (resp.ok || resp.status === 404 || resp.status === 409) return resp;
+    reason = await responseReason(resp);
+    if (resp.status === 400 || resp.status === 413 || resp.status === 422) {
+      throw uploadFailure(reason, true);
+    }
+  }
+  throw uploadFailure(reason || 'upload failed');
+}
+
+// What the chip says while its file is on the way: a percentage for a file
+// of more than one piece, or "retrying (2 of 8)". Written straight into the
+// chip, not through renderStaging: that would close an open chip menu every
+// few seconds.
+function setUploadNote(entry, note) {
+  entry.uploadNote = note;
+  if (!entry.chip) return;
+  var span = entry.chip.querySelector('.file-name');
+  if (span) span.textContent = note ? entry.name + ' — ' + note : entry.name;
+}
+
+// How far along the file is, drawn as the chip's background filling up left
+// to right. Only for a file of more than one piece: a single piece has no
+// in-between to show, so it keeps the spinner.
+function setUploadFill(entry, offset) {
+  entry.uploadFill = entry.file.size > UPLOAD_PIECE_BYTES ? offset / entry.file.size : null;
+  if (entry.chip) paintUploadFill(entry.chip, entry);
+}
+
+function paintUploadFill(chip, entry) {
+  var on = entry.uploading && entry.uploadFill != null;
+  chip.classList.toggle('has-progress', on);
+  chip.style.setProperty('--upload-fill', on ? (100 * entry.uploadFill).toFixed(1) + '%' : '0%');
+}
+
+function uploadPercent(entry, offset) {
+  setUploadFill(entry, offset);
+  if (entry.file.size <= UPLOAD_PIECE_BYTES) return '';
+  return Math.floor(100 * offset / entry.file.size) + '%';
+}
+
+async function runChunkedUpload(entry, signal) {
+  var file = entry.file;
+  var restarts = 0;
+  for (;;) {
+    var up = entry.pieces;
+    if (!up) {
+      var resp = await sendWithRetries(entry, signal, function() {
+        return fetchOnce('upload/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: entry.name, size: file.size, type: file.type || '' })
+        }, signal);
+      });
+      if (!resp.ok) throw uploadFailure(await responseReason(resp));
+      var started = await resp.json();
+      up = entry.pieces = { id: started.id, offset: 0, hashedTo: 0, hash: new Sha256() };
+    }
+    setUploadNote(entry, uploadPercent(entry, up.offset));
+
+    var lost = false;
+    while (up.offset < file.size) {
+      var start = up.offset;
+      var end = Math.min(start + UPLOAD_PIECE_BYTES, file.size);
+      var bytes = new Uint8Array(await readBlob(file.slice(start, end)));
+      if (bytes.length !== end - start) throw uploadFailure('could not read the file', true);
+      var pieceResp = await sendWithRetries(entry, signal, function() {
+        return fetchOnce('upload/chunk?id=' + encodeURIComponent(up.id) + '&offset=' + start, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: bytes
+        }, signal);
+      }, function() {
+        // Fingerprint the piece while it uploads; a resend of the same
+        // piece is not added twice.
+        if (up.hashedTo === start) { up.hash.update(bytes); up.hashedTo = end; }
+      });
+      if (pieceResp.status === 404) { lost = true; break; } // the server forgot it (restarted)
+      var at = (await pieceResp.json()).offset;
+      // 409 with offset === end: this piece had arrived, its answer was lost.
+      if (at !== end) {
+        entry.pieces = null;
+        throw uploadFailure('upload went out of step, try again');
+      }
+      up.offset = end;
+      setUploadNote(entry, uploadPercent(entry, end));
+    }
+
+    if (!lost) {
+      var finishResp = await sendWithRetries(entry, signal, function() {
+        return fetchOnce('upload/finish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: up.id, sha256: up.hash.hex() })
+        }, signal);
+      });
+      if (finishResp.ok) {
+        entry.pieces = null;
+        return await finishResp.json();
+      }
+      if (finishResp.status !== 404) {
+        entry.pieces = null;
+        throw uploadFailure(await responseReason(finishResp));
+      }
+    }
+    // The server no longer knows this upload: start it again, at most twice.
+    entry.pieces = null;
+    if (++restarts > 2) throw uploadFailure('the server kept losing the upload');
+  }
+}
+
+function startUpload(entry) {
   var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   entry.abortController = controller;
   entry.uploading = true;
   entry.uploadFailed = false;
   entry.failReason = '';
+  entry.uploadNote = '';
+  entry.uploadFill = null;
   renderStaging();
   updateSendButton();
 
-  var formData = new FormData();
-  formData.append('files', entry.file);
-  var opts = { method: 'POST', body: formData };
-  if (controller) opts.signal = controller.signal;
-
-  fetch('upload', opts)
-    .then(function(resp) {
-      if (resp.status === 413) {
-        // Over the limit: retrying cannot help, so fail now with the reason.
-        return resp.text().then(function(text) {
-          var err = new Error(text.trim() || 'too large');
-          err.final = true;
-          throw err;
-        });
-      }
-      if (!resp.ok) throw new Error('Upload failed: ' + resp.status);
-      return resp.json();
-    })
-    .then(function(refs) {
-      entry.ref = refs[0];
+  runChunkedUpload(entry, controller ? controller.signal : null)
+    .then(function(ref) {
+      entry.ref = ref;
       entry.uploading = false;
+      entry.uploadNote = '';
       entry.abortController = null;
       renderStaging();
       updateSendButton();
@@ -1472,28 +1798,15 @@ function startUpload(entry, isRetry) {
     .catch(function(err) {
       entry.abortController = null;
       if (err.name === 'AbortError') return; // user removed chip
-      if (err.final) {
-        entry.uploading = false;
-        entry.uploadFailed = true;
-        entry.failReason = err.message;
-        renderStaging();
-        updateSendButton();
-        return;
-      }
-      if (!isRetry) {
-        // Auto-retry once after 1s
-        setTimeout(function() {
-          if (stagedFiles.indexOf(entry) !== -1) {
-            startUpload(entry, true);
-          }
-        }, 1000);
-      } else {
-        entry.uploading = false;
-        entry.uploadFailed = true;
-        console.error('Upload failed after retry:', err);
-        renderStaging();
-        updateSendButton();
-      }
+      entry.uploading = false;
+      entry.uploadFailed = true;
+      entry.uploadNote = '';
+      entry.failReason = err.message || 'upload failed';
+      // A refusal (too large, damaged) starts over if retried.
+      if (err.final) { entry.pieces = null; entry.cannotRetry = /too large/.test(entry.failReason); }
+      console.error('Upload failed:', err);
+      renderStaging();
+      updateSendButton();
     });
 }
 
@@ -1542,8 +1855,11 @@ function renderStaging() {
     if (sf.uploading || sf.renaming) chip.classList.add('uploading');
     if (sf.uploadFailed || sf.pasteFailed) chip.classList.add('upload-failed');
     if (sf.pasteFailed) chip.classList.add('paste-failed');
+    paintUploadFill(chip, sf);
 
-    if (sf.previewUrl) {
+    if (sf.previewUrl && sf.previewVideo) {
+      chip.appendChild(makeVideoThumb(sf.previewUrl, sf.name, 'chip-video'));
+    } else if (sf.previewUrl) {
       var img = document.createElement('img');
       img.src = sf.previewUrl;
       img.alt = sf.name;
@@ -1558,12 +1874,13 @@ function renderStaging() {
 
     var nameSpan = document.createElement('span');
     nameSpan.className = 'file-name';
-    nameSpan.textContent = sf.failReason ? sf.name + ' \u2014 ' + sf.failReason : sf.name;
+    nameSpan.textContent = sf.failReason ? sf.name + ' \u2014 ' + sf.failReason
+      : sf.uploading && sf.uploadNote ? sf.name + ' \u2014 ' + sf.uploadNote : sf.name;
     if (sf.failReason) nameSpan.classList.add('has-reason');
     nameSpan.title = sf.pasteFailed
       ? 'Nothing came through on paste \u2014 use the paperclip button to attach the file'
       : sf.failReason ? sf.name + ' \u2014 ' + sf.failReason
-      : sf.uploadFailed ? 'Upload failed \u2014 remove and re-add' : sf.name;
+      : sf.uploadFailed ? 'Upload failed \u2014 tap to retry or delete' : sf.name;
     chip.appendChild(nameSpan);
 
     // The whole chip is the control: tapping it opens [Move into chat | View |
@@ -1641,6 +1958,7 @@ function toggleChipMenu(chip, entry, byKeyboard) {
   if (chipMenu && chipMenuEntry === entry) { closeChipMenu(); return; }
   closeChipMenu();
   var items = [];
+  if (entry.uploadFailed && entry.file && !entry.cannotRetry) items.push(['retry', 'Retry']);
   if (isTextEntry(entry) && entry.file.size <= MOVE_INTO_CHAT_MAX_BYTES) {
     items.push(['move', 'Move into chat']);
   }
@@ -1920,6 +2238,7 @@ function removeStagedEntry(entry) {
 function runChipAction(action, entry) {
   if (!entry || stagedFiles.indexOf(entry) < 0) return;
   if (action === 'delete') { removeStagedEntry(entry); return; }
+  if (action === 'retry') { startUpload(entry); return; }
   if (action === 'view') { viewStagedEntry(entry); return; }
   if (action === 'rename') { showRenameDialog(entry); return; }
   if (action === 'move') moveEntryIntoChat(entry);

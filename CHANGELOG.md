@@ -15,6 +15,24 @@ All notable changes to agent-chat are documented in this file.
   exchange are kept whole. Earlier agent messages are cut to how they ended,
   with line numbers into the full log so the agent can look things up. Across
   153 real logs the typical size went from 10.7 KB to 4.5 KB.
+- **Sturdier uploads.** Files now go up in 5 MB pieces. A piece that fails
+  is sent again on its own, up to 8 times with longer waits between, so a
+  dropped connection or a tunnel cutting off a long upload no longer loses
+  the file. Big files show a percentage, retries show "retrying (2 of 8)",
+  and a failure shows a readable reason instead of an HTML page. While a
+  big file uploads, its box fills with blue from left to right.
+- **Videos show a picture.** A video attachment shows its first frame with a
+  round play button in the middle, both before sending and in the chat. A
+  video the browser cannot show (often iPhone .mov in Chrome) shows its name
+  under the play button instead.
+- **Uploads are checked end to end.** The page works out the file's SHA-256
+  as it sends, and the server compares it with what it saved before the
+  agent can see the file. A mismatch is refused: "file arrived damaged".
+- **Retry a failed upload.** Tap a red file and pick Retry. It carries on
+  from the last piece that arrived.
+- **"Unquote" after "Quote it",** so a quote can be taken back with a tap.
+- **Undo a quick reply added to the box.** After Shift-click, Cmd/Ctrl-click
+  or long-press on a quick reply, Ctrl/Cmd+Z takes the text back out.
 
 ## [0.21.1] — 2026-11-28
 

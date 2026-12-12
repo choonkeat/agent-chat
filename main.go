@@ -498,6 +498,9 @@ func startHTTPServer(mcpServer *mcp.Server) (string, net.Listener, error) {
 	mux.Handle("/mcp/orchestrator", orchHandler)
 	mux.HandleFunc("/ws", handleWebSocket)
 	mux.HandleFunc("/upload", handleUpload)
+	mux.HandleFunc("/upload/start", handleUploadStart)
+	mux.HandleFunc("/upload/chunk", handleUploadChunk)
+	mux.HandleFunc("/upload/finish", handleUploadFinish)
 	mux.HandleFunc("/api/upload-rename", handleUploadRename)
 	mux.HandleFunc("/api/export", handleExport)
 	mux.HandleFunc("/api/chatlog-path", handleChatlogPath)
@@ -511,7 +514,7 @@ func startHTTPServer(mcpServer *mcp.Server) (string, net.Listener, error) {
 	mux.HandleFunc(mcpAppCallPath, handleMcpAppCall)
 	mux.HandleFunc("/api/mcp-app/allow", handleMcpAppAllow)
 	mux.HandleFunc(secretPath, handleSecret)
-	mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(uploadDir))))
+	mux.Handle("/uploads/", http.StripPrefix("/uploads/", hidePartials(http.FileServer(http.Dir(uploadDir)))))
 	// Serve index.html with inlined config (replaces the old /config.js endpoint).
 	// This avoids relative-path resolution failures when the page is served
 	// behind a reverse proxy at a non-root path (e.g. /session/UUID).
