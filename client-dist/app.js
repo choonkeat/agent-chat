@@ -2293,6 +2293,17 @@ function removeStagedEntry(entry) {
   if (idx < 0) return;
   if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
   if (entry.abortController) entry.abortController.abort();
+  // A half-sent file: ask the server to delete what it has now rather than
+  // leave it for the day-old sweep. Also for a failed one kept for Retry.
+  // Nothing waits on the answer; the sweep is still there if this is lost.
+  if (entry.pieces && entry.pieces.id) {
+    fetch('upload/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: entry.pieces.id })
+    }).catch(function() {});
+    entry.pieces = null;
+  }
   stagedFiles.splice(idx, 1);
   renderStaging();
   updateSendButton();

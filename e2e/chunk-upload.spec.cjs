@@ -183,6 +183,30 @@ test.describe('Uploads in pieces', () => {
     await expect(chip).toHaveCSS('border-top-style', 'solid');
   });
 
+  test('Delete on a half-sent file removes its partial copy from the server', async () => {
+    let pieces = 0;
+    let release = () => {};
+    const gate = new Promise((r) => { release = r; });
+    await page.route('**/upload/chunk?**', async (route) => {
+      pieces++;
+      if (pieces === 2) { await gate; await route.abort().catch(() => {}); return; }
+      await route.continue();
+    });
+    await pasteBigFile(page, 12 * MB + 12345);
+    const partial = path.join(server.dir, 'up', '.partial');
+    // The first piece is on the server, the second is on its way.
+    await expect.poll(() => pieces, { timeout: 10000 }).toBe(2);
+    await expect.poll(() => fs.readdirSync(partial).map((n) => fs.statSync(path.join(partial, n)).size))
+      .toEqual([5 * MB]);
+    const chip = page.locator('#file-staging .file-chip');
+    await chip.click();
+    await page.locator('#chip-menu .chip-menu-delete').click();
+    await page.locator('#chip-menu .chip-menu-delete').click(); // "Tap again to delete"
+    await expect(chip).toHaveCount(0);
+    await expect.poll(() => fs.readdirSync(partial), { timeout: 5000 }).toEqual([]);
+    release();
+  });
+
   test('a piece whose answer is lost is not stored twice', async () => {
     let lost = 0;
     await page.route('**/upload/chunk?**', async (route) => {

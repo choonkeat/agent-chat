@@ -501,6 +501,7 @@ func startHTTPServer(mcpServer *mcp.Server) (string, net.Listener, error) {
 	mux.HandleFunc("/upload/start", handleUploadStart)
 	mux.HandleFunc("/upload/chunk", handleUploadChunk)
 	mux.HandleFunc("/upload/finish", handleUploadFinish)
+	mux.HandleFunc("/upload/cancel", handleUploadCancel)
 	mux.HandleFunc("/api/upload-rename", handleUploadRename)
 	mux.HandleFunc("/api/export", handleExport)
 	mux.HandleFunc("/api/chatlog-path", handleChatlogPath)

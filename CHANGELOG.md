@@ -29,6 +29,8 @@ All notable changes to agent-chat are documented in this file.
   that paused the page while another app was open: the upload picks up
   within a second of coming back, instead of sitting still for up to two
   minutes.
+- **Delete on a half-sent file frees its space at once.** The part already
+  on the server is deleted straight away, instead of lingering for a day.
 - **Why a file failed, in full.** Tap a stuck or red file: the menu's first
   line says why (for example "no answer from the server, try 3 of 8"),
   above Retry, View and Delete. The file's name no longer has the reason

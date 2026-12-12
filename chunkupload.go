@@ -11,6 +11,7 @@ package main
 //	POST /upload/start  {name, size, type}  -> {id}
 //	PUT  /upload/chunk?id=&offset=  <bytes> -> {offset}
 //	POST /upload/finish {id, sha256}        -> FileRef
+//	POST /upload/cancel {id}                -> {}  (the page's Delete)
 //
 // Pieces are written to uploadDir/.partial/<id>, which /uploads/ does not
 // serve, and the file is moved next to the other uploads only once it is
@@ -18,7 +19,9 @@ package main
 // matches what is on disk. A piece must start exactly where the file ends
 // now. A resent piece the server already has is answered 409 with the current
 // offset, which tells the page its earlier reply was lost and it can go on.
-// Partial files untouched for a day are deleted.
+// Delete on a half-sent file cancels it, which deletes its partial file at
+// once; partial files untouched for a day (a closed tab, a lost cancel) are
+// deleted by sweepPartials as the backstop.
 
 import (
 	"crypto/sha256"
@@ -55,6 +58,7 @@ type chunkUpload struct {
 	offset  int64
 	path    string
 	touched time.Time
+	gone    bool // cancelled: a piece still waiting on mu must not write
 }
 
 var (
@@ -194,6 +198,10 @@ func handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.gone {
+		http.Error(w, "upload not found", http.StatusNotFound)
+		return
+	}
 	u.touched = time.Now()
 	if offset != u.offset {
 		writeJSON(w, http.StatusConflict, map[string]any{"offset": u.offset})
@@ -239,6 +247,10 @@ func handleUploadFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.gone {
+		http.Error(w, "upload not found", http.StatusNotFound)
+		return
+	}
 	if u.offset != u.size {
 		writeJSON(w, http.StatusConflict, map[string]any{"offset": u.offset})
 		return
@@ -276,6 +288,36 @@ func handleUploadFinish(w http.ResponseWriter, r *http.Request) {
 		Size: u.size,
 		Type: typ,
 	})
+}
+
+// handleUploadCancel forgets an upload and deletes its partial file. It holds
+// the upload's lock, so it waits for a piece being written and any piece
+// still queued behind it finds the upload gone. An unknown id is answered 200
+// too: the page sends this and forgets it, and an upload already finished,
+// swept or cancelled has nothing left to remove.
+func handleUploadCancel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var b struct {
+		ID string `json:"id"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&b) != nil || b.ID == "" {
+		http.Error(w, "bad cancel request", http.StatusBadRequest)
+		return
+	}
+	chunkUploadsMu.Lock()
+	u := chunkUploads[b.ID]
+	delete(chunkUploads, b.ID)
+	chunkUploadsMu.Unlock()
+	if u != nil {
+		u.mu.Lock()
+		u.gone = true
+		os.Remove(u.path)
+		u.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
 func fileSHA256(path string) (string, error) {

@@ -99,6 +99,77 @@ func TestChunkUploadDamagedFileIsRefusedAndDeleted(t *testing.T) {
 	}
 }
 
+func chunkCancel(body string) *httptest.ResponseRecorder {
+	rr := httptest.NewRecorder()
+	handleUploadCancel(rr, httptest.NewRequest(http.MethodPost, "/upload/cancel", strings.NewReader(body)))
+	return rr
+}
+
+func TestChunkUploadCancelDeletesThePartial(t *testing.T) {
+	withUploadLimit(t, 0)
+	data := bytes.Repeat([]byte("x"), 100)
+	_, id := chunkStart(t, "big.mov", int64(len(data)))
+	chunkPut(id, 0, data[:40])
+	if _, err := os.Stat(filepath.Join(partialDir(), id)); err != nil {
+		t.Fatalf("partial should exist before cancel: %v", err)
+	}
+	if rr := chunkCancel(`{"id":"` + id + `"}`); rr.Code != http.StatusOK {
+		t.Fatalf("cancel: %d %s", rr.Code, rr.Body)
+	}
+	if _, err := os.Stat(filepath.Join(partialDir(), id)); !os.IsNotExist(err) {
+		t.Fatalf("partial still on disk after cancel: %v", err)
+	}
+	if lookupChunkUpload(id) != nil {
+		t.Fatal("upload still known after cancel")
+	}
+	// Late pieces and a late finish find nothing; nothing is recreated.
+	if c, _ := chunkPut(id, 40, data[40:]); c != http.StatusNotFound {
+		t.Fatalf("piece after cancel: %d", c)
+	}
+	if rr := chunkFinish(id, sha(data)); rr.Code != http.StatusNotFound {
+		t.Fatalf("finish after cancel: %d", rr.Code)
+	}
+	if left, _ := os.ReadDir(partialDir()); len(left) != 0 {
+		t.Fatalf("partials left: %d", len(left))
+	}
+	// Cancelling again, or an id never seen, is harmless.
+	if rr := chunkCancel(`{"id":"` + id + `"}`); rr.Code != http.StatusOK {
+		t.Fatalf("second cancel: %d", rr.Code)
+	}
+	if rr := chunkCancel(`{"id":"no-such-upload"}`); rr.Code != http.StatusOK {
+		t.Fatalf("unknown id: %d", rr.Code)
+	}
+	if rr := chunkCancel(`{}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("no id: %d", rr.Code)
+	}
+}
+
+// A piece already read and waiting for the upload's lock when the cancel
+// lands must not write the file back.
+func TestChunkUploadCancelBeatsAQueuedPiece(t *testing.T) {
+	withUploadLimit(t, 0)
+	data := bytes.Repeat([]byte("y"), 100)
+	_, id := chunkStart(t, "big.mov", int64(len(data)))
+	u := lookupChunkUpload(id)
+	u.mu.Lock() // a piece being written
+	done := make(chan int)
+	go func() { c, _ := chunkPut(id, 0, data); done <- c }()
+	time.Sleep(50 * time.Millisecond) // the piece is read and waits on the lock
+	cancelled := make(chan int)
+	go func() { cancelled <- chunkCancel(`{"id":"` + id + `"}`).Code }()
+	time.Sleep(50 * time.Millisecond)
+	u.mu.Unlock()
+	if c := <-done; c != http.StatusNotFound && c != http.StatusOK {
+		t.Fatalf("queued piece: %d", c)
+	}
+	if c := <-cancelled; c != http.StatusOK {
+		t.Fatalf("cancel: %d", c)
+	}
+	if _, err := os.Stat(filepath.Join(partialDir(), id)); !os.IsNotExist(err) {
+		t.Fatalf("partial came back: %v", err)
+	}
+}
+
 func TestChunkUploadRefusals(t *testing.T) {
 	withUploadLimit(t, 1000)
 	if code, _ := chunkStart(t, "big.bin", 2000); code != http.StatusRequestEntityTooLarge {
