@@ -2008,6 +2008,19 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   /* 16px: below that, iOS zooms the page on focus. */
   font: 16px ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+#secret-value.revealed { -webkit-text-security: none; }
+/* The eye sits inside the box's top-right corner; the box keeps room for it. */
+.secret-field { position: relative; }
+.secret-field #secret-value { padding-right: 44px; }
+#secret-reveal {
+  position: absolute; top: 6px; right: 6px;
+  width: 32px; height: 32px; padding: 6px;
+  border: none; border-radius: 6px;
+  background: transparent; color: var(--text-secondary);
+  cursor: pointer;
+}
+#secret-reveal:hover, #secret-reveal[aria-pressed="true"] { color: var(--text-primary); background: var(--bg-secondary); }
+#secret-reveal svg { width: 20px; height: 20px; display: block; }
 #secret-dialog .secret-note { font-size: 0.8rem; }
 #secret-dialog .secret-warn { color: #d97706; }
 /* Pinned to the bottom of the pop-up, so Cancel and Save stay in view when a

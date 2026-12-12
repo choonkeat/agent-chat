@@ -6,6 +6,9 @@
   var pending = [];
   var shown = null; // the request on screen
 
+  var EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 20L20 4"/></svg>';
+
   var dlg = document.createElement('dialog');
   dlg.id = 'secret-dialog';
   dlg.setAttribute('aria-labelledby', 'secret-title');
@@ -13,7 +16,11 @@
     '<form autocomplete="off">' +
     '<h2 id="secret-title">The agent asks for <code id="secret-name"></code></h2>' +
     '<p>Reason: <span id="secret-reason"></span></p>' +
+    '<div class="secret-field">' +
     '<textarea id="secret-value" aria-label="Secret value" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="Enter your secret here.&#10;Multiple lines are accepted too."></textarea>' +
+    // Dots by default (someone may see the screen); the eye shows what was typed.
+    '<button type="button" id="secret-reveal" aria-pressed="false" aria-label="Show secret" title="Show secret">' + EYE + '</button>' +
+    '</div>' +
     '<p class="secret-note">Not added to the chat or its saved log. The agent can still read it, so prefer a secret that can be rotated or a key that has limited scope.</p>' +
     '<p class="secret-note secret-warn" id="secret-short" hidden>Shorter than 8 characters, so copies of it in the chat will not be hidden.</p>' +
     '<p class="secret-note secret-warn" id="secret-insecure" hidden>This page is not on an encrypted connection (https), so others on the network could read what you send.</p>' +
@@ -34,6 +41,16 @@
     el('secret-cancel').disabled = false;
     el('secret-error').hidden = true;
     el('secret-short').hidden = true;
+    setRevealed(false);
+  }
+
+  function setRevealed(on) {
+    var btn = el('secret-reveal');
+    value.classList.toggle('revealed', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.setAttribute('aria-label', on ? 'Hide secret' : 'Show secret');
+    btn.title = on ? 'Hide secret' : 'Show secret';
+    btn.innerHTML = on ? EYE_OFF : EYE;
   }
 
   function render() {
@@ -94,6 +111,10 @@
   value.addEventListener('input', function () {
     el('secret-save').disabled = !value.value.trim();
     checkShort();
+  });
+  el('secret-reveal').addEventListener('click', function () {
+    setRevealed(!value.classList.contains('revealed'));
+    value.focus();
   });
   el('secret-cancel').addEventListener('click', function () {
     if (shown) send({ id: shown.id, cancel: true });

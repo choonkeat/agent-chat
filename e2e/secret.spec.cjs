@@ -211,3 +211,28 @@ test('saving hides a copy already in the chat', async () => {
     expect(fs.readFileSync(f, 'utf8').includes(early), `still in ${f}`).toBe(false);
   }
 });
+
+// The eye shows what was typed and hides it again; the pop-up opens with dots.
+test('the eye button shows and hides the value', async () => {
+  requestSecret('K', 'why').catch(() => {});
+  const value = page.locator('#secret-value');
+  const eye = page.locator('#secret-reveal');
+  const security = () => value.evaluate((e) => getComputedStyle(e).webkitTextSecurity);
+  await expect(value).toBeFocused();
+  await value.pressSequentially('fake-Secret-eye');
+  expect(await security()).toBe('disc');
+  await expect(eye).toHaveAttribute('aria-pressed', 'false');
+  await eye.click();
+  expect(await security()).toBe('none');
+  await expect(eye).toHaveAttribute('aria-pressed', 'true');
+  await expect(value).toBeFocused();
+  await eye.click();
+  expect(await security()).toBe('disc');
+  // Cancel and ask again: back to dots.
+  await eye.click();
+  await page.locator('#secret-cancel').click();
+  requestSecret('K2', 'why').catch(() => {});
+  await expect(page.locator('#secret-dialog')).toBeVisible();
+  expect(await security()).toBe('disc');
+});
+
