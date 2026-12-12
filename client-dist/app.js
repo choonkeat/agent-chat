@@ -3389,6 +3389,20 @@ function lockInput(m) {
 
 var awaitingEcho = [];
 
+// The server's copy is the drawn words with any saved secret swapped for
+// "[NAME hidden]" (redact.go), so a message that contains one no longer
+// matches letter for letter. Each "[NAME hidden]" in the server's copy
+// therefore stands for any run of text here.
+var HIDDEN_SECRET_RE = /\[[A-Z0-9_]+ hidden\]/g;
+function echoMatches(drawn, echoed) {
+  if (drawn === echoed) return true;
+  if (typeof drawn !== 'string' || typeof echoed !== 'string') return false;
+  var parts = echoed.split(HIDDEN_SECRET_RE);
+  if (parts.length < 2) return false;
+  var esc = parts.map(function (p) { return p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); });
+  return new RegExp('^' + esc.join('[\\s\\S]+?') + '$').test(drawn);
+}
+
 /** Draw the message now, unread, before the server has it. */
 function drawUnsentBubble(m) {
   if (!m.displayText && m.files.length === 0) return;
@@ -3412,12 +3426,13 @@ function adoptUnsentBubble(displayText, data) {
     awaitingEcho.shift();
     return false;
   }
-  if (m.displayText !== displayText) return false;
+  if (!echoMatches(m.displayText, displayText)) return false;
   awaitingEcho.shift();
   // Only the server can tell which bare paths in the text are real files, so a
   // message that turned out to contain some is redrawn rather than taken over —
-  // the links are baked into the markup at render time.
-  if (data.file_paths && data.file_paths.length > 0) {
+  // the links are baked into the markup at render time. Same for a message
+  // with a secret hidden in it: the drawn bubble still shows the secret.
+  if ((data.file_paths && data.file_paths.length > 0) || m.displayText !== displayText) {
     m.bubble.remove();
     return false;
   }
@@ -5958,7 +5973,7 @@ function connect() {
         // message pushed in by another agent, another tab's, a reconnect's
         // replay — must leave the box alone: it may hold an unsent draft.
         var waitingForOwn = awaitingEcho.length > 0;
-        var ownEcho = waitingForOwn && awaitingEcho[0].displayText === liveView.display;
+        var ownEcho = waitingForOwn && echoMatches(awaitingEcho[0].displayText, liveView.display);
         freezeCurrentReplies(liveView.cmd ? clearInstruction(data.text) : data.text);
         // Reset scroll flag before addBubble so scrollToBottom succeeds.
         isUserScrolledUp = false;

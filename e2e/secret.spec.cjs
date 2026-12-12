@@ -236,3 +236,24 @@ test('the eye button shows and hides the value', async () => {
   expect(await security()).toBe('disc');
 });
 
+// A message sent AFTER the secret is saved comes back from the server with
+// the secret hidden, so it no longer matches the drawn bubble word for word.
+// It must still take that bubble over: one bubble, secret hidden, box free.
+test('a message with a saved secret in it is one bubble, not a stuck one', async () => {
+  const later = 'fake-Secret-later-7d1';
+  const answer = requestSecret('K', 'why');
+  const value = page.locator('#secret-value');
+  await expect(value).toBeFocused();
+  await value.fill(later);
+  await page.locator('#secret-save').click();
+  await answer;
+
+  const input = page.locator('#chat-input');
+  await input.fill('use ' + later + ' please');
+  await input.press('Enter');
+  await expect(page.locator('.bubble.user', { hasText: 'use [K hidden] please' })).toHaveCount(1);
+  await expect(page.locator('.bubble.user')).toHaveCount(1);
+  await expect(page.locator('.bubble.user[data-msg-id]')).toHaveCount(1);
+  await expect(input).not.toHaveJSProperty('readOnly', true);
+  expect(await page.content()).not.toContain(later);
+});
