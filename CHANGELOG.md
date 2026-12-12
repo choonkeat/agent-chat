@@ -18,9 +18,21 @@ All notable changes to agent-chat are documented in this file.
 - **Sturdier uploads.** Files now go up in 5 MB pieces. A piece that fails
   is sent again on its own, up to 8 times with longer waits between, so a
   dropped connection or a tunnel cutting off a long upload no longer loses
-  the file. Big files show a percentage, retries show "retrying (2 of 8)",
-  and a failure shows a readable reason instead of an HTML page. While a
-  big file uploads, its box fills with blue from left to right.
+  the file. A failure gives a readable reason instead of an HTML page.
+- **Upload progress you can read.** A file's box fills with blue from left
+  to right as its bytes go, with the percentage at the end of the box where
+  it is never cut off. A file on its way has a dashed outline; a finished
+  one is solid and shows a tick for two seconds. A stuck upload stops
+  filling, turns striped and says "retry 2/8".
+- **Stuck uploads are spotted by watching the bytes.** When nothing has
+  moved for 15 seconds, the piece is sent again. This also covers a phone
+  that paused the page while another app was open: the upload picks up
+  within a second of coming back, instead of sitting still for up to two
+  minutes.
+- **Why a file failed, in full.** Tap a stuck or red file: the menu's first
+  line says why (for example "no answer from the server, try 3 of 8"),
+  above Retry, View and Delete. The file's name no longer has the reason
+  squeezed onto it.
 - **Videos show a picture.** A video attachment shows its first frame with a
   round play button in the middle, both before sending and in the chat. A
   video the browser cannot show (often iPhone .mov in Chrome) shows its name

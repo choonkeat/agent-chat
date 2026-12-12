@@ -113,19 +113,74 @@ test.describe('Uploads in pieces', () => {
     });
     const size = 12 * MB + 12345; // three pieces
     await pasteBigFile(page, size);
-    await expect(page.locator('#file-staging .file-name')).toContainText('retrying (2 of 8)', { timeout: 10000 });
-    // The chip fills up left to right: one of three pieces is in.
-    const chip = page.locator('#file-staging .file-chip.uploading.has-progress');
-    await expect(chip).toHaveCount(1);
-    const fill = await chip.evaluate((el) => el.style.getPropertyValue('--upload-fill'));
-    expect(parseFloat(fill)).toBeCloseTo(100 * 5 / 12.01, 0);
+    // Stuck: the end of the chip says which try, the fill stops part way
+    // (at least the first of three pieces is in), and the menu says why.
+    const chip = page.locator('#file-staging .file-chip');
+    await expect(chip.locator('.file-end')).toHaveText('retry 2/8', { timeout: 10000 });
+    await expect(chip).toHaveClass(/uploading/);
+    await expect(chip).toHaveClass(/stuck/);
+    const fill = parseFloat(await chip.evaluate((el) => el.style.getPropertyValue('--upload-fill')));
+    expect(fill).toBeGreaterThanOrEqual(100 * 5 / 12.01 - 0.5);
+    expect(fill).toBeLessThan(100);
+    await chip.click();
+    await expect(page.locator('#chip-menu .chip-menu-why')).toHaveText('server returned 502, try 2 of 8');
+    await chip.click(); // close it again
     release();
     const saved = await savedBytes(page);
-    await expect(page.locator('#file-staging .file-chip.has-progress')).toHaveCount(0);
+    // Done: solid, a tick, then the menu mark.
+    await expect(chip).not.toHaveClass(/stuck|uploading/);
+    await expect(chip.locator('.file-end')).toHaveText('\u2713');
+    await expect(chip.locator('.file-end')).toHaveText('\u25be', { timeout: 5000 });
     expect(refused).toBe(1);
     expect(pieces).toBe(4); // 3 pieces + 1 resend
     expect(saved.equals(pattern(size))).toBe(true);
     await expect(page.locator('#file-staging .file-name')).toHaveText('clip.bin');
+  });
+
+  test('a piece with no movement for a while is sent again', async () => {
+    // A browser cannot tell slow from dead; it can see that nothing moves. A
+    // phone that paused the page while another app was open leaves exactly
+    // this: a request that never answers.
+    await page.evaluate(() => {
+      UPLOAD_STALL_MS = 3000; // eslint-disable-line no-undef
+      UPLOAD_RETRY_WAITS_MS[0] = 3000; // long enough to read the menu while stuck
+    });
+    let pieces = 0;
+    /** @type {any} */
+    let hung = null;
+    await page.route('**/upload/chunk?**', async (route) => {
+      pieces++;
+      if (pieces === 2) { hung = route; return; } // never answered
+      await route.continue();
+    });
+    const size = 12 * MB + 12345; // three pieces
+    await pasteBigFile(page, size);
+    const chip = page.locator('#file-staging .file-chip');
+    await expect(chip.locator('.file-end')).toHaveText('retry 2/8', { timeout: 10000 });
+    await chip.click();
+    await expect(page.locator('#chip-menu .chip-menu-why')).toHaveText('no answer from the server, try 2 of 8');
+    await chip.click();
+    const saved = await savedBytes(page);
+    // 3 pieces + the resent one; a busy test machine can stall a healthy
+    // piece past the shortened limit too, which only adds resends.
+    expect(pieces).toBeGreaterThanOrEqual(4);
+    expect(saved.equals(pattern(size))).toBe(true);
+    await hung.abort().catch(() => {});
+  });
+
+  test('a file of one piece fills up as its bytes go', async () => {
+    let release = () => {};
+    const gate = new Promise((r) => { release = r; });
+    await page.route('**/upload/chunk?**', async (route) => { await gate; await route.continue(); });
+    await pasteBigFile(page, 2 * MB);
+    const chip = page.locator('#file-staging .file-chip');
+    // Starting looks different from done: dashed, a percentage at the end.
+    await expect(chip).toHaveClass(/uploading/);
+    await expect(chip).toHaveCSS('border-top-style', 'dashed');
+    await expect(chip.locator('.file-end')).toHaveText(/^\d+%$/);
+    release();
+    await savedBytes(page);
+    await expect(chip).toHaveCSS('border-top-style', 'solid');
   });
 
   test('a piece whose answer is lost is not stored twice', async () => {
@@ -157,7 +212,12 @@ test.describe('Uploads in pieces', () => {
     await pasteBigFile(page, size);
     const chip = page.locator('#file-staging .file-chip');
     await expect(chip).toHaveClass(/upload-failed/, { timeout: 10000 });
-    await expect(chip.locator('.file-name')).toHaveText('clip.bin — file arrived damaged, attach it again');
+    // The name stays the name; the reason is the menu's first line.
+    await expect(chip.locator('.file-name')).toHaveText('clip.bin');
+    await expect(chip.locator('.file-end')).toHaveText('\u2717 \u25be');
+    await chip.click();
+    await expect(page.locator('#chip-menu .chip-menu-why')).toHaveText('file arrived damaged, attach it again');
+    await chip.click();
     // Nothing half-made is left where the agent could find it.
     expect(fs.readdirSync(path.join(server.dir, 'up')).filter((n) => n !== '.partial')).toEqual([]);
 

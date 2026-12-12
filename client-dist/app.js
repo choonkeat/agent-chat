@@ -1572,7 +1572,6 @@ Sha256.prototype.hex = function() {
 
 var UPLOAD_PIECE_BYTES = 5 * 1024 * 1024;
 var UPLOAD_PIECE_TRIES = 8;
-var UPLOAD_PIECE_TIMEOUT_MS = 2 * 60 * 1000;
 var UPLOAD_RETRY_WAITS_MS = [1000, 2000, 4000, 8000, 16000, 30000, 30000];
 
 function uploadFailure(text, final) {
@@ -1619,28 +1618,57 @@ function waitFor(ms, signal) {
   });
 }
 
-// One request, given up on after UPLOAD_PIECE_TIMEOUT_MS: a request the tunnel
-// holds open without answering would otherwise wait forever.
-function fetchOnce(url, opts, signal) {
-  if (typeof AbortController === 'undefined') return fetch(url, opts);
-  var own = new AbortController();
-  var timedOut = false;
-  function onAbort() { own.abort(); }
-  if (signal) {
-    if (signal.aborted) return Promise.reject(abortError());
-    signal.addEventListener('abort', onAbort);
-  }
-  var timer = setTimeout(function() { timedOut = true; own.abort(); }, UPLOAD_PIECE_TIMEOUT_MS);
-  opts.signal = own.signal;
-  return fetch(url, opts).then(function(resp) {
-    clearTimeout(timer);
-    if (signal) signal.removeEventListener('abort', onAbort);
-    return resp;
-  }, function(err) {
-    clearTimeout(timer);
-    if (signal) signal.removeEventListener('abort', onAbort);
-    if (timedOut) throw new Error('no answer from the server');
-    throw err;
+// A request is stuck when nothing has moved for UPLOAD_STALL_MS: no bytes
+// leaving and no answer coming back. A browser cannot tell a slow connection
+// from a dead one; what it can see is whether bytes are still going, so that
+// is the rule. It also covers a phone that paused the page while another app
+// was open: the request it was in the middle of usually hangs, and the check
+// compares clock times, so it notices within a second of the page coming back.
+var UPLOAD_STALL_MS = 15000;
+
+// One request, sent with XMLHttpRequest because it reports bytes as they
+// leave (fetch does not). onProgress(bytesSent) is called as the body goes.
+// Resolves to a small stand-in for a fetch Response: ok, status, json(), text().
+function fetchOnce(url, opts, signal, onProgress) {
+  return new Promise(function(resolve, reject) {
+    if (signal && signal.aborted) { reject(abortError()); return; }
+    var xhr = new XMLHttpRequest();
+    var lastMove = Date.now();
+    var stalled = false;
+    var check = setInterval(function() {
+      if (Date.now() - lastMove >= UPLOAD_STALL_MS) { stalled = true; xhr.abort(); }
+    }, 1000);
+    function moved() { lastMove = Date.now(); }
+    function onAbort() { xhr.abort(); }
+    function done() {
+      clearInterval(check);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
+    xhr.open(opts.method || 'GET', url);
+    var headers = opts.headers || {};
+    for (var k in headers) xhr.setRequestHeader(k, headers[k]);
+    xhr.upload.onprogress = function(e) {
+      moved();
+      if (onProgress) onProgress(e.loaded);
+    };
+    xhr.onprogress = moved;
+    xhr.onload = function() {
+      done();
+      var body = xhr.responseText;
+      resolve({
+        ok: xhr.status >= 200 && xhr.status < 300,
+        status: xhr.status,
+        text: function() { return Promise.resolve(body); },
+        json: function() { return Promise.resolve().then(function() { return JSON.parse(body); }); }
+      });
+    };
+    xhr.onerror = function() { done(); reject(new Error('connection lost')); };
+    xhr.onabort = function() {
+      done();
+      reject(stalled ? new Error('no answer from the server') : abortError());
+    };
+    if (signal) signal.addEventListener('abort', onAbort);
+    xhr.send(opts.body == null ? null : opts.body);
   });
 }
 
@@ -1652,7 +1680,7 @@ async function sendWithRetries(entry, signal, makeRequest, beforeWait) {
   var reason = '';
   for (var attempt = 1; attempt <= UPLOAD_PIECE_TRIES; attempt++) {
     if (attempt > 1) {
-      setUploadNote(entry, 'retrying (' + attempt + ' of ' + UPLOAD_PIECE_TRIES + ')');
+      setUploadStuck(entry, attempt, reason);
       await waitFor(UPLOAD_RETRY_WAITS_MS[attempt - 2], signal);
     }
     var resp;
@@ -1674,35 +1702,60 @@ async function sendWithRetries(entry, signal, makeRequest, beforeWait) {
   throw uploadFailure(reason || 'upload failed');
 }
 
-// What the chip says while its file is on the way: a percentage for a file
-// of more than one piece, or "retrying (2 of 8)". Written straight into the
-// chip, not through renderStaging: that would close an open chip menu every
-// few seconds.
-function setUploadNote(entry, note) {
-  entry.uploadNote = note;
-  if (!entry.chip) return;
-  var span = entry.chip.querySelector('.file-name');
-  if (span) span.textContent = note ? entry.name + ' — ' + note : entry.name;
+// How far along a file is and whether it is stuck, written straight into its
+// chip, not through renderStaging: that would close an open chip menu several
+// times a second. The chip's look for each state is in style.css
+// (.file-chip.uploading / .stuck / .just-done / .upload-failed).
+function setUploadFill(entry, sentBytes) {
+  var size = entry.file.size;
+  entry.uploadFill = size > 0 ? Math.min(1, sentBytes / size) : 1;
+  paintChip(entry);
 }
 
-// How far along the file is, drawn as the chip's background filling up left
-// to right. Only for a file of more than one piece: a single piece has no
-// in-between to show, so it keeps the spinner.
-function setUploadFill(entry, offset) {
-  entry.uploadFill = entry.file.size > UPLOAD_PIECE_BYTES ? offset / entry.file.size : null;
-  if (entry.chip) paintUploadFill(entry.chip, entry);
+// Bytes are moving again: not stuck any more.
+function setUploadMoving(entry, sentBytes) {
+  entry.retryTry = 0;
+  entry.lastError = '';
+  setUploadFill(entry, sentBytes);
 }
 
-function paintUploadFill(chip, entry) {
-  var on = entry.uploading && entry.uploadFill != null;
-  chip.classList.toggle('has-progress', on);
-  chip.style.setProperty('--upload-fill', on ? (100 * entry.uploadFill).toFixed(1) + '%' : '0%');
+function setUploadStuck(entry, attempt, reason) {
+  entry.retryTry = attempt;
+  entry.lastError = reason;
+  paintChip(entry);
 }
 
-function uploadPercent(entry, offset) {
-  setUploadFill(entry, offset);
-  if (entry.file.size <= UPLOAD_PIECE_BYTES) return '';
-  return Math.floor(100 * offset / entry.file.size) + '%';
+// The right-hand end of a chip: how far along, which retry, a tick once
+// done, a cross once failed. Never cut off, unlike the name.
+function chipEndText(entry) {
+  if (entry.uploading) {
+    if (entry.retryTry) return 'retry ' + entry.retryTry + '/' + UPLOAD_PIECE_TRIES;
+    return Math.floor(100 * (entry.uploadFill || 0)) + '%';
+  }
+  if (entry.uploadFailed || entry.pasteFailed) return '✗ ▾';
+  if (entry.justDone) return '✓';
+  return '▾';
+}
+
+function paintChip(entry) {
+  var chip = entry.chip;
+  if (!chip) return;
+  chip.classList.toggle('stuck', !!(entry.uploading && entry.retryTry));
+  chip.classList.toggle('just-done', !!entry.justDone);
+  chip.style.setProperty('--upload-fill', entry.uploading
+    ? (100 * (entry.uploadFill || 0)).toFixed(1) + '%' : '0%');
+  var end = chip.querySelector('.file-end');
+  if (end) end.textContent = chipEndText(entry);
+}
+
+// Why a chip is stuck or failed, in full: the first line of its menu.
+function chipWhy(entry) {
+  if (entry.pasteFailed) return 'Nothing came through on paste. Use the paperclip button to attach the file.';
+  if (entry.uploadFailed) return entry.failReason || 'upload failed';
+  if (entry.uploading && entry.retryTry) {
+    return (entry.lastError || 'no answer') + ', try ' + entry.retryTry + ' of ' + UPLOAD_PIECE_TRIES;
+  }
+  return '';
 }
 
 async function runChunkedUpload(entry, signal) {
@@ -1722,7 +1775,7 @@ async function runChunkedUpload(entry, signal) {
       var started = await resp.json();
       up = entry.pieces = { id: started.id, offset: 0, hashedTo: 0, hash: new Sha256() };
     }
-    setUploadNote(entry, uploadPercent(entry, up.offset));
+    setUploadFill(entry, up.offset);
 
     var lost = false;
     while (up.offset < file.size) {
@@ -1735,7 +1788,7 @@ async function runChunkedUpload(entry, signal) {
           method: 'PUT',
           headers: { 'Content-Type': 'application/octet-stream' },
           body: bytes
-        }, signal);
+        }, signal, function(sent) { setUploadMoving(entry, start + Math.min(sent, end - start)); });
       }, function() {
         // Fingerprint the piece while it uploads; a resend of the same
         // piece is not added twice.
@@ -1749,7 +1802,7 @@ async function runChunkedUpload(entry, signal) {
         throw uploadFailure('upload went out of step, try again');
       }
       up.offset = end;
-      setUploadNote(entry, uploadPercent(entry, end));
+      setUploadMoving(entry, end);
     }
 
     if (!lost) {
@@ -1775,14 +1828,18 @@ async function runChunkedUpload(entry, signal) {
   }
 }
 
+// How long a finished chip shows its tick before going back to the menu mark.
+var UPLOAD_DONE_TICK_MS = 2000;
+
 function startUpload(entry) {
   var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   entry.abortController = controller;
   entry.uploading = true;
   entry.uploadFailed = false;
   entry.failReason = '';
-  entry.uploadNote = '';
-  entry.uploadFill = null;
+  entry.uploadFill = 0;
+  entry.retryTry = 0;
+  entry.lastError = '';
   renderStaging();
   updateSendButton();
 
@@ -1790,17 +1847,18 @@ function startUpload(entry) {
     .then(function(ref) {
       entry.ref = ref;
       entry.uploading = false;
-      entry.uploadNote = '';
       entry.abortController = null;
+      entry.justDone = true;
       renderStaging();
       updateSendButton();
+      setTimeout(function() { entry.justDone = false; paintChip(entry); }, UPLOAD_DONE_TICK_MS);
     })
     .catch(function(err) {
       entry.abortController = null;
       if (err.name === 'AbortError') return; // user removed chip
       entry.uploading = false;
       entry.uploadFailed = true;
-      entry.uploadNote = '';
+      entry.retryTry = 0;
       entry.failReason = err.message || 'upload failed';
       // A refusal (too large, damaged) starts over if retried.
       if (err.final) { entry.pieces = null; entry.cannotRetry = /too large/.test(entry.failReason); }
@@ -1852,10 +1910,10 @@ function renderStaging() {
     var sf = stagedFiles[i];
     var chip = document.createElement('div');
     chip.className = 'file-chip';
-    if (sf.uploading || sf.renaming) chip.classList.add('uploading');
+    if (sf.uploading) chip.classList.add('uploading');
+    if (sf.renaming) chip.classList.add('renaming');
     if (sf.uploadFailed || sf.pasteFailed) chip.classList.add('upload-failed');
     if (sf.pasteFailed) chip.classList.add('paste-failed');
-    paintUploadFill(chip, sf);
 
     if (sf.previewUrl && sf.previewVideo) {
       chip.appendChild(makeVideoThumb(sf.previewUrl, sf.name, 'chip-video'));
@@ -1874,23 +1932,17 @@ function renderStaging() {
 
     var nameSpan = document.createElement('span');
     nameSpan.className = 'file-name';
-    nameSpan.textContent = sf.failReason ? sf.name + ' \u2014 ' + sf.failReason
-      : sf.uploading && sf.uploadNote ? sf.name + ' \u2014 ' + sf.uploadNote : sf.name;
-    if (sf.failReason) nameSpan.classList.add('has-reason');
-    nameSpan.title = sf.pasteFailed
-      ? 'Nothing came through on paste \u2014 use the paperclip button to attach the file'
-      : sf.failReason ? sf.name + ' \u2014 ' + sf.failReason
-      : sf.uploadFailed ? 'Upload failed \u2014 tap to retry or delete' : sf.name;
+    nameSpan.textContent = sf.name;
+    nameSpan.title = chipWhy(sf) || sf.name;
     chip.appendChild(nameSpan);
 
     // The whole chip is the control: tapping it opens [Move into chat | View |
     // Rename | Delete]. There is no separate x — next to a tappable chip it hid that
     // the chip did anything, and a slip onto it deleted the file outright.
-    var caret = document.createElement('span');
-    caret.className = 'file-caret';
-    caret.setAttribute('aria-hidden', 'true');
-    caret.textContent = '\u25be';
-    chip.appendChild(caret);
+    var end = document.createElement('span');
+    end.className = 'file-end';
+    end.setAttribute('aria-hidden', 'true');
+    chip.appendChild(end);
     chip.setAttribute('role', 'button');
     chip.setAttribute('tabindex', '0');
     chip.setAttribute('aria-haspopup', 'menu');
@@ -1908,6 +1960,7 @@ function renderStaging() {
 
     fileStaging.appendChild(chip);
     sf.chip = chip;
+    paintChip(sf);
   }
   placeRenameDialog();
 }
@@ -1970,6 +2023,16 @@ function toggleChipMenu(chip, entry, byKeyboard) {
   var menu = document.createElement('div');
   menu.id = 'chip-menu';
   menu.setAttribute('role', 'menu');
+  // Why it is stuck or failed, in full, above the actions: the name is too
+  // narrow to hold it, and a phone cannot hover for a tooltip.
+  var why = chipWhy(entry);
+  if (why) {
+    var whyLine = document.createElement('div');
+    whyLine.className = 'chip-menu-why';
+    whyLine.setAttribute('role', 'presentation');
+    whyLine.textContent = why;
+    menu.appendChild(whyLine);
+  }
   for (var i = 0; i < items.length; i++) {
     if (items[i][0] === 'delete' && i > 0) {
       var sep = document.createElement('div');
@@ -2021,7 +2084,7 @@ function toggleChipMenu(chip, entry, byKeyboard) {
   chipMenuEntry = entry;
   chipMenuChip = chip;
   placeChipMenu();
-  if (byKeyboard) menu.firstChild.focus();
+  if (byKeyboard) menu.querySelector('.chip-menu-item').focus();
 }
 
 document.addEventListener('mousedown', function(e) {

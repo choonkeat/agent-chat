@@ -1275,6 +1275,7 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   display: flex;
   align-items: center;
   gap: 0.3rem;
+  border: 1px solid transparent;
   padding: 0.2rem 0.4rem;
   border-radius: 8px;
   background: var(--bg-elevated);
@@ -1322,14 +1323,6 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   outline-offset: 0;
 }
 
-/* Says "this opens something" now that there is no x to press. */
-.file-chip .file-caret {
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  line-height: 1;
-  padding: 0 0.1rem;
-  flex-shrink: 0;
-}
 
 #chip-menu {
   position: fixed;
@@ -1474,12 +1467,13 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   border-style: solid;
 }
 
-.file-chip.uploading {
+.file-chip.renaming {
   opacity: 0.6;
   position: relative;
 }
 
-.file-chip.uploading::after {
+/* A rename on its way: no bytes to count, so a spinner. */
+.file-chip.renaming::after {
   content: '';
   position: absolute;
   top: 50%;
@@ -1493,6 +1487,72 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   animation: chipSpin 0.8s linear infinite;
 }
 
+/* The five looks of a file box (sketch:
+   mockups/lo-fi/2026-12/12-compose-upload-chip-states.html):
+   1. starting   dashed outline, dim name, "0%"
+   2. uploading  + blue fill growing left to right (--upload-fill, from app.js)
+   3. stuck      fill stops, the empty part striped, "retry 2/8"
+   4. done       solid, full-strength name, a tick for 2 s, then the menu mark
+   5. failed     red (.upload-failed), a cross */
+.file-chip.uploading {
+  position: relative;
+  isolation: isolate; /* the fill sits behind the contents (z-index -1) */
+  overflow: hidden;
+  border: 1px dashed var(--text-muted);
+}
+
+.file-chip.uploading .file-name {
+  opacity: 0.6;
+}
+
+.file-chip.uploading::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--upload-fill, 0%);
+  background: rgba(59, 130, 246, 0.45);
+  z-index: -1;
+  transition: width 0.4s ease-out;
+}
+
+.file-chip.uploading.stuck {
+  background: repeating-linear-gradient(45deg,
+    var(--bg-elevated) 0 6px, var(--bg-secondary) 6px 9px);
+}
+
+.file-chip .file-end {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-muted);
+  padding: 0 0.1rem;
+}
+
+.file-chip.uploading .file-end {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.file-chip.just-done .file-end {
+  color: #22c55e;
+  font-weight: 700;
+}
+
+#chip-menu .chip-menu-why {
+  width: max-content; /* as wide as the reason, up to max-width, then wrap */
+  max-width: 16rem;
+  box-sizing: border-box;
+  padding: 0.4rem 0.75rem 0.5rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid var(--text-muted);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 @keyframes chipSpin {
   to { transform: rotate(360deg); }
 }
@@ -1500,17 +1560,18 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
 .file-chip.upload-failed {
   background: rgba(239, 68, 68, 0.15);
   color: #ef4444;
+  border-color: #ef4444;
+}
+
+.file-chip.upload-failed .file-end {
+  color: #ef4444;
+  font-weight: 700;
 }
 
 .file-chip.upload-failed .file-name {
   color: #ef4444;
 }
 
-/* A failure with a reason ("too large ...") wraps so the reason stays readable. */
-.file-chip.upload-failed .file-name.has-reason {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 
 /* --- Autocomplete dropdown --- */
 
