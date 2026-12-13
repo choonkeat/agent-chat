@@ -6631,6 +6631,7 @@ function appendQuoteToDraft(md) {
 
 function hideDraftReplyBtn() {
   if (draftReplyBtn) draftReplyBtn.hidden = true;
+  if (askAsideBtn) askAsideBtn.hidden = true;
   draftReplyRange = null;
 }
 
@@ -6682,14 +6683,24 @@ function updateDraftReplyBtn() {
   var btn = ensureDraftReplyBtn();
   draftReplyRange = range.cloneRange();
   btn.hidden = false;
+  // Ask aside, when offered, sits to the right of Draft reply on the same row;
+  // the pair is placed (and kept on screen) as one.
+  var aside = askAsideEnabled ? ensureAskAsideBtn() : null;
+  if (aside) aside.hidden = false;
+  var gap = 8;
   var w = btn.offsetWidth;
+  var total = aside ? w + gap + aside.offsetWidth : w;
   var h = btn.offsetHeight;
   var margin = 8;
-  var left = Math.min(Math.max(margin, last.right - w / 2), window.innerWidth - w - margin);
+  var left = Math.min(Math.max(margin, last.right - total / 2), window.innerWidth - total - margin);
   var top = last.bottom + 8;
   if (top + h > window.innerHeight - margin) top = Math.max(margin, last.top - h - 8);
   btn.style.left = left + 'px';
   btn.style.top = top + 'px';
+  if (aside) {
+    aside.style.left = (left + w + gap) + 'px';
+    aside.style.top = top + 'px';
+  }
 }
 
 var draftReplyFrame = 0;
@@ -6704,6 +6715,145 @@ document.addEventListener('selectionchange', scheduleDraftReplyUpdate);
 window.addEventListener('resize', scheduleDraftReplyUpdate);
 // Bubbles scroll inside their own container; capture catches that scroll.
 document.addEventListener('scroll', scheduleDraftReplyUpdate, true);
+
+// --- Ask aside from a selection ---
+// Inside swe-swe (fork_session + parent_url on our src), a second button sits
+// next to "Draft reply". It asks a side question about the selection in a NEW
+// session, without derailing this one: a small box shows the quote and takes
+// the question; Send is a plain link, opened in a new tab, to swe-swe's launch
+// page /api/session/<fork_session>/aside#text=<first message>. The launch page
+// (same origin as swe-swe, so no CORS) starts the session with that message
+// already sent. A link keeps the new tab from being popup-blocked, and the
+// #fragment keeps the question out of server logs.
+
+var askAsideEnabled = !!(forkSession && parentBaseUrl);
+var askAsideBtn = null;
+var askAsideBox = null;   // the open box, or null
+var askAsideQuote = '';   // the quoted selection, "> "-prefixed
+var askAsideLogPath = ''; // this chat's log file, relative to the workspace
+
+// The side session's first message. The log path lets the side agent read the
+// original conversation if the quote is not enough.
+function buildAsideMessage(quote, question, logPath) {
+  var lines = ['Side question about another conversation.'];
+  if (logPath) lines.push('Original chat log: ' + logPath + ' (read it if you need more context)');
+  lines.push('Quote:', quote, 'Question: ' + String(question || '').trim());
+  return lines.join('\n');
+}
+
+function asideLaunchUrl(text) {
+  return new URL('/api/session/' + encodeURIComponent(forkSession) + '/aside', parentBaseUrl).href
+    + '#text=' + encodeURIComponent(text);
+}
+
+function ensureAskAsideBtn() {
+  if (askAsideBtn) return askAsideBtn;
+  askAsideBtn = document.createElement('button');
+  askAsideBtn.type = 'button';
+  askAsideBtn.id = 'ask-aside-btn';
+  askAsideBtn.hidden = true;
+  askAsideBtn.innerHTML = '<span aria-hidden="true">&#x2197;</span> Ask aside';
+  askAsideBtn.title = 'Ask about this in a new side session';
+  askAsideBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  askAsideBtn.addEventListener('click', function () {
+    var range = draftReplyRange;
+    var bubble = range && draftReplyBubbleOf(range.startContainer);
+    hideDraftReplyBtn();
+    if (!bubble) return;
+    var quote = quoteMarkdown(selectionToMarkdown(range, bubble));
+    var sel = window.getSelection();
+    if (sel) sel.removeAllRanges();
+    if (quote) openAskAsideBox(quote);
+  });
+  document.body.appendChild(askAsideBtn);
+  return askAsideBtn;
+}
+
+function askAsideSendLink() {
+  return askAsideBox && askAsideBox.querySelector('#ask-aside-send');
+}
+
+// Keep Send's href current, so a click is a plain link click (no async work
+// between the click and the new tab, which is what gets popups blocked).
+function updateAskAsideSend() {
+  var send = askAsideSendLink();
+  if (!send) return;
+  var q = askAsideBox.querySelector('#ask-aside-question').value;
+  if (!q.trim()) {
+    send.removeAttribute('href');
+    send.setAttribute('aria-disabled', 'true');
+    return;
+  }
+  send.href = asideLaunchUrl(buildAsideMessage(askAsideQuote, q, askAsideLogPath));
+  send.removeAttribute('aria-disabled');
+}
+
+function closeAskAsideBox() {
+  if (!askAsideBox) return;
+  askAsideBox.remove();
+  askAsideBox = null;
+}
+
+function openAskAsideBox(quote) {
+  closeAskAsideBox();
+  askAsideQuote = quote;
+  askAsideLogPath = '';
+  var box = document.createElement('div');
+  box.id = 'ask-aside-box';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'Ask aside');
+  box.innerHTML =
+    '<div class="ask-aside-title">Ask aside <span class="ask-aside-hint">opens a new session; this chat is not interrupted</span></div>' +
+    '<pre class="ask-aside-quote"></pre>' +
+    '<textarea id="ask-aside-question" rows="3" placeholder="Your question"></textarea>' +
+    '<div class="ask-aside-actions">' +
+    '<button type="button" id="ask-aside-cancel">Cancel</button>' +
+    '<a id="ask-aside-send" target="_blank" rel="noopener" role="button">Send</a>' +
+    '</div>';
+  box.querySelector('.ask-aside-quote').textContent = quote;
+  var q = box.querySelector('#ask-aside-question');
+  var send = box.querySelector('#ask-aside-send');
+  q.addEventListener('input', updateAskAsideSend);
+  q.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      if (send.getAttribute('aria-disabled') !== 'true') send.click();
+    }
+  });
+  box.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAskAsideBox();
+      chatInput.focus();
+    }
+  });
+  box.querySelector('#ask-aside-cancel').addEventListener('click', function () {
+    closeAskAsideBox();
+    chatInput.focus();
+  });
+  send.addEventListener('click', function (e) {
+    if (send.getAttribute('aria-disabled') === 'true') {
+      e.preventDefault();
+      return;
+    }
+    // Let the link open its tab, then get out of the way.
+    setTimeout(closeAskAsideBox, 0);
+  });
+  document.body.appendChild(box);
+  askAsideBox = box;
+  updateAskAsideSend();
+  q.focus();
+  // Fetched now, not at Send: Send must stay a synchronous link click.
+  fetch('api/chatlog-path')
+    .then(function (r) { return r.json(); })
+    .catch(function () { return null; })
+    .then(function (d) {
+      if (askAsideBox !== box) return;
+      askAsideLogPath = d && d.path ? d.path : '';
+      updateAskAsideSend();
+    });
+}
 
 // --- Startup ---
 // If AGENT_CHAT_DEFER_STARTUP is set, skip automatic connect/playback
