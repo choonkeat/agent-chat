@@ -5711,9 +5711,17 @@ function setStatus(state) {}
 
 // --- WebSocket connection with exponential backoff ---
 
+// A restart (crash, /mcp reconnect) brings the server back in about a second,
+// so the first FAST_RETRY_WINDOW of an outage retries every FAST_RETRY_DELAY:
+// the chat is back within a quarter second of the server instead of waiting
+// out a doubling timer. Past the window the server is really down, and the
+// delay doubles from BACKOFF_INITIAL to BACKOFF_MAX.
+var FAST_RETRY_DELAY = 250;
+var FAST_RETRY_WINDOW = 15000;
 var BACKOFF_INITIAL = 1000;
 var BACKOFF_MAX = 30000;
 var backoffDelay = BACKOFF_INITIAL;
+var outageStart = null; // Date.now() of the first failed/closed socket in this outage
 var reconnectTimer = null;
 var hasConnectedBefore = false;
 var connectQuickReplies = null; // deferred until historyEnd
@@ -5835,11 +5843,18 @@ function teardown() {
 
 function scheduleReconnect() {
   if (reconnectTimer !== null) return;
+  if (outageStart === null) outageStart = Date.now();
+  var delay;
+  if (Date.now() - outageStart < FAST_RETRY_WINDOW) {
+    delay = FAST_RETRY_DELAY;
+  } else {
+    delay = backoffDelay;
+    backoffDelay = Math.min(backoffDelay * 2, BACKOFF_MAX);
+  }
   reconnectTimer = setTimeout(function () {
     reconnectTimer = null;
     connect();
-  }, backoffDelay);
-  backoffDelay = Math.min(backoffDelay * 2, BACKOFF_MAX);
+  }, delay);
 }
 
 function connect() {
@@ -5859,7 +5874,9 @@ function connect() {
   ws.onopen = function () {
     console.log('[' + ts() + '] WebSocket onopen');
     setStatus('connected');
+    ws._opened = true;
     backoffDelay = BACKOFF_INITIAL;
+    outageStart = null;
     if (!motdShown && window.parent !== window) {
       motdShown = true;
       addBubble('Tip: say **stop** to interrupt, or start a message with **`/clear-and-then `** (wipe) or **`/compact-and-then `** (summarise) to reset the agent context and hand it the rest as its next instruction.', 'system');
@@ -6100,7 +6117,9 @@ function connect() {
   ws.onclose = function () {
     if (ws !== activeWs) return;
     console.log('[' + ts() + '] WebSocket closed, reconnecting...');
-    addSystemBubble('Disconnected');
+    // Only a socket that was open counts as a disconnect. A retry that never
+    // connected adds nothing, or fast retries would flood the chat.
+    if (ws._opened) addSystemBubble('Disconnected');
     teardown();
     setStatus('connecting');
     scheduleReconnect();
