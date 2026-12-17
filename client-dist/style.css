@@ -2149,3 +2149,40 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
 }
 #secret-save { background: #2563eb; border-color: #2563eb; color: #fff; }
 .secret-actions button:disabled { opacity: 0.45; cursor: default; }
+
+/* Bring back card: a side conversation reporting back (app.js). */
+.bubble.bring-back-card {
+  align-self: stretch;
+  max-width: 100%;
+  border: 1px solid var(--border-secondary);
+  border-left: 4px solid #2563eb;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bring-back-card .bring-back-title {
+  font-weight: 600;
+}
+.bring-back-card .bring-back-meta {
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+.bring-back-card .bring-back-quote {
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+.bring-back-card .bring-back-use {
+  align-self: flex-start;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border-secondary);
+  background: var(--bg-elevated);
+  color: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}

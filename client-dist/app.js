@@ -5820,6 +5820,11 @@ function replayHistory(history) {
         // A page ran one of its tools (step 2): a small line, user's side.
         if (typeof renderMcpAppCall === 'function') renderMcpAppCall(event);
         break;
+      case 'card':
+        // Replayed: shown, but the text box is left alone (it was drafted
+        // once, when the card arrived live).
+        renderBringBackCard(event, false);
+        break;
     }
   }
 }
@@ -5977,6 +5982,12 @@ function connect() {
 
       case 'mcpAppCall':
         if (typeof renderMcpAppCall === 'function') renderMcpAppCall(data);
+        break;
+
+      case 'card':
+        // History streams through here too after (re)connect; only a card
+        // that arrives live drafts the summary.
+        renderBringBackCard(data, !historyStreaming);
         break;
 
       case 'userMessage':
@@ -6853,6 +6864,90 @@ function openAskAsideBox(quote) {
       askAsideLogPath = d && d.path ? d.path : '';
       updateAskAsideSend();
     });
+}
+
+// --- Bring back card ---
+// swe-swe posts a "card" event (orchestrator post_card) into the ORIGINAL chat
+// when a side conversation is brought back. It is for the user, not the agent:
+// it shows the starting quote, the side chat's size, a link to it, its log
+// path and a summary written by the side agent. When it arrives live, a draft
+// (link + log + summary) goes at the end of the text box -- never sent, the
+// user edits and sends it, so the agent sees it as the user's own message.
+
+function bringBackDraft(c) {
+  var lines = ['Brought back from a side conversation: ' + resolveAgainstParent(c.child_url || '')];
+  if (c.log_path) lines.push('Log: ' + c.log_path);
+  lines.push('Summary:', String(c.summary || '').trim());
+  return lines.join('\n');
+}
+
+// Add a block at the end of the draft, a blank line after what was typed.
+// The box keeps its focus state: a card arriving must not steal the cursor.
+function appendBlockToDraft(text) {
+  if (!chatInput || !text) return;
+  var v = chatInput.value;
+  var lead = '';
+  if (v && !/\n\n$/.test(v)) lead = /\n$/.test(v) ? '\n' : '\n\n';
+  chatInput.value = v + lead + text;
+  autoGrow();
+  updateSendButton();
+  scheduleDraftSave();
+}
+
+function renderBringBackCard(event, live) {
+  var c = event && event.card;
+  if (!c || c.kind !== 'bringBack') return;
+  var div = document.createElement('div');
+  div.className = 'bubble system bring-back-card';
+  if (event.seq) div.dataset.seq = event.seq;
+  var title = document.createElement('div');
+  title.className = 'bring-back-title';
+  title.textContent = 'Side conversation brought back';
+  div.appendChild(title);
+
+  var meta = document.createElement('div');
+  meta.className = 'bring-back-meta';
+  if (c.message_count) meta.appendChild(document.createTextNode(c.message_count + ' messages \u00b7 '));
+  var open = document.createElement('a');
+  open.className = 'bring-back-open';
+  open.href = resolveAgainstParent(c.child_url || '');
+  open.target = '_blank';
+  open.rel = 'noopener';
+  open.textContent = 'Open side conversation';
+  meta.appendChild(open);
+  if (c.log_path) {
+    meta.appendChild(document.createTextNode(' \u00b7 log: '));
+    var code = document.createElement('code');
+    code.textContent = c.log_path;
+    meta.appendChild(code);
+  }
+  div.appendChild(meta);
+
+  if (c.quote) {
+    var quote = document.createElement('div');
+    quote.className = 'bring-back-quote';
+    quote.innerHTML = renderMarkdown(c.quote);
+    div.appendChild(quote);
+  }
+  var summary = document.createElement('div');
+  summary.className = 'bring-back-summary';
+  summary.innerHTML = renderMarkdown(String(c.summary || ''));
+  div.appendChild(summary);
+
+  var use = document.createElement('button');
+  use.type = 'button';
+  use.className = 'bring-back-use';
+  use.textContent = 'Put summary in text box';
+  use.addEventListener('click', function () {
+    appendBlockToDraft(bringBackDraft(c));
+    chatInput.focus();
+    chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
+  });
+  div.appendChild(use);
+
+  appendMessage(div);
+  scrollToBottom(false);
+  if (live) appendBlockToDraft(bringBackDraft(c));
 }
 
 // --- Startup ---
