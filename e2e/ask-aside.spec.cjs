@@ -1,7 +1,8 @@
 // @ts-check
 // "Ask aside": select text inside a bubble and, next to "Draft reply", an
 // "Ask aside" button appears -- but only when agent-chat runs inside swe-swe
-// (the iframe has fork_session + parent_url). It opens a small box: the quote
+// (the iframe has fork_session + parent_url, and features lists aside -- an
+// older swe-swe passes the first two but has no launch page). It opens a small box: the quote
 // (read-only), a question field, and Send. Send is a plain link, opened in a
 // new tab, to the swe-swe launch page:
 //
@@ -114,6 +115,14 @@ function embedded(url) {
   const u = new URL(url);
   u.searchParams.set('parent_url', PARENT_URL);
   u.searchParams.set('fork_session', 'parent-1');
+  u.searchParams.set('features', 'aside');
+  return u.toString();
+}
+
+// What every swe-swe released before the aside page passes: no features.
+function embeddedOldSweSwe(url) {
+  const u = new URL(embedded(url));
+  u.searchParams.delete('features');
   return u.toString();
 }
 
@@ -146,6 +155,13 @@ test.describe('Ask aside', () => {
 
   test('standalone agent-chat shows Draft reply only', async ({ page }) => {
     await openWithPlan(page, server.url);
+    await selectInBubble(page, 'Two ways', 'Retry', 'Show an error');
+    await expect(page.locator('#draft-reply-btn')).toBeVisible();
+    await expect(page.locator('#ask-aside-btn')).toHaveCount(0);
+  });
+
+  test('older swe-swe without features=aside shows Draft reply only', async ({ page }) => {
+    await openWithPlan(page, embeddedOldSweSwe(server.url));
     await selectInBubble(page, 'Two ways', 'Retry', 'Show an error');
     await expect(page.locator('#draft-reply-btn')).toBeVisible();
     await expect(page.locator('#ask-aside-btn')).toHaveCount(0);

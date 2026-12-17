@@ -6728,7 +6728,7 @@ window.addEventListener('resize', scheduleDraftReplyUpdate);
 document.addEventListener('scroll', scheduleDraftReplyUpdate, true);
 
 // --- Ask aside from a selection ---
-// Inside swe-swe (fork_session + parent_url on our src), a second button sits
+// Inside swe-swe (fork_session + parent_url + features=aside on our src), a second button sits
 // next to "Draft reply". It asks a side question about the selection in a NEW
 // session, without derailing this one: a small box shows the quote and takes
 // the question; Send is a plain link, opened in a new tab, to swe-swe's launch
@@ -6736,8 +6736,14 @@ document.addEventListener('scroll', scheduleDraftReplyUpdate, true);
 // (same origin as swe-swe, so no CORS) starts the session with that message
 // already sent. A link keeps the new tab from being popup-blocked, and the
 // #fragment keeps the question out of server logs.
+//
+// Only a swe-swe that lists "aside" in features= has that launch page. Every
+// swe-swe since 2026-07 passes fork_session + parent_url, so those alone
+// would offer a link to a page an older swe-swe does not have.
 
-var askAsideEnabled = !!(forkSession && parentBaseUrl);
+var sweSweFeatures = (new URLSearchParams(window.location.search).get('features') || '')
+  .split(',').map(function (f) { return f.trim(); }).filter(Boolean);
+var askAsideEnabled = !!(forkSession && parentBaseUrl && sweSweFeatures.indexOf('aside') !== -1);
 var askAsideBtn = null;
 var askAsideBox = null;   // the open box, or null
 var askAsideQuote = '';   // the quoted selection, "> "-prefixed
