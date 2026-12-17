@@ -2186,3 +2186,24 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   font-size: 0.85rem;
   cursor: pointer;
 }
+
+/* Bring back: a text button in a side session's header. */
+#btn-bring-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 0.35rem;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--border-secondary);
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+#btn-bring-back:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}

@@ -6950,6 +6950,35 @@ function renderBringBackCard(event, live) {
   if (live) appendBlockToDraft(bringBackDraft(c));
 }
 
+// --- Bring back button (in a side session) ---
+// A side session's iframe carries parent_session: the chat it was started
+// from. Its header then offers "Bring back", which asks THIS chat's agent to
+// write a short summary and call swe-swe's bring_back tool; swe-swe posts the
+// card into the original chat. It is an ordinary message, so the user sees
+// what was asked and the usual wake-up reaches the agent. Clickable again
+// later: each click brings back the conversation so far.
+var parentSession = new URLSearchParams(window.location.search).get('parent_session') || '';
+
+var bringBackRequest = 'Bring back: write a short summary (3 to 6 lines, plain words) of what this ' +
+  'side conversation found, for the original chat. Then call the swe-swe MCP tool `bring_back` ' +
+  'with that summary. If the tool fails, show me the summary here so I can paste it myself.';
+
+(function setupBringBackButton() {
+  if (!parentSession) return;
+  var header = document.getElementById('chat-header');
+  if (!header) return;
+  var btn = document.createElement('button');
+  btn.id = 'btn-bring-back';
+  btn.type = 'button';
+  btn.title = 'Report this side conversation back to the chat it came from';
+  btn.innerHTML = '<span aria-hidden="true">&#x21A9;</span> Bring back';
+  btn.addEventListener('click', function () {
+    if (!chatInput || chatInput.disabled) return;
+    submitUserMessage(bringBackRequest, 'typed', []);
+  });
+  header.insertBefore(btn, header.querySelector('#btn-whats-new'));
+})();
+
 // --- Startup ---
 // If AGENT_CHAT_DEFER_STARTUP is set, skip automatic connect/playback
 // (allows embedding pages to call startPlaybackMode() manually).

@@ -140,6 +140,31 @@ test.describe('Bring back', () => {
     await expect(input).toHaveValue(DRAFT);
   });
 
+  test('no Bring back button outside a side session', async ({ page }) => {
+    await gotoRetry(page, embeddedAs(server.url, 'parent-1'));
+    await expect(page.locator('#chat-input')).toBeEnabled({ timeout: 5000 });
+    await expect(page.locator('#btn-bring-back')).toHaveCount(0);
+  });
+
+  test('in a side session, Bring back asks its agent for the summary', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 480, height: 760 });
+    await gotoRetry(page, embeddedAs(server.url, 'child-1', 'parent-1'));
+    const input = page.locator('#chat-input');
+    await expect(input).toBeEnabled({ timeout: 5000 });
+    const btn = page.locator('#btn-bring-back');
+    await expect(btn).toBeVisible();
+    await expect(btn).toHaveText(/Bring back/);
+    await shot(page, testInfo, '2-bring-back-button');
+    await btn.click();
+    // An ordinary message to THIS chat's agent, which writes the summary and
+    // calls swe-swe's bring_back tool with it.
+    const sent = page.locator('.bubble.user').last();
+    await expect(sent).toContainText('Bring back', { timeout: 5000 });
+    await expect(sent).toContainText('bring_back');
+    await expect(sent).toContainText('summary');
+    await expect(page.locator('.bring-back-card')).toHaveCount(1); // only the earlier one
+  });
+
   test('a replayed card does not touch the text box', async ({ page }) => {
     // The card from the previous test is in history; a fresh page replays it.
     await gotoRetry(page, embeddedAs(server.url, 'parent-1'));
