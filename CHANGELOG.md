@@ -2,6 +2,29 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [0.23.0] — 2026-12-18
+
+### Changes
+- **Ask aside.** Select text in a message: next to Draft reply, an Ask
+  aside button opens a small box with the quote and a field for your
+  question. Send opens a new tab with a fresh session that already has the
+  quote, your question and this chat's log, so this chat is not
+  interrupted. Shown only when the host app (swe-swe) says it has the page
+  this opens; older swe-swe never shows the button.
+- **Bring back.** A side session started with Ask aside has a Bring back
+  button at the top. It asks that session's agent to write a short summary
+  and send it to the chat it came from, where it shows as a card. When the
+  card arrives, a draft with its link, log and summary is put at the end of
+  your text box to edit and send. The chat log records it as a side
+  conversation with the side log's path. Needs a swe-swe that supports it.
+
+### Fixes
+- **Back within a quarter second after a server restart.** The page used to
+  retry on a doubling wait (1 s, 2 s, 4 s ...), so a server back after
+  about a second was only noticed at 3 s. The first 15 seconds of an outage
+  now retry every quarter second. Failed retries no longer fill the chat
+  with "Disconnected".
+
 ## [0.22.0] — 2026-12-12
 
 ### Changes
