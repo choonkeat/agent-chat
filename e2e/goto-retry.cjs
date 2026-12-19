@@ -44,7 +44,9 @@ async function gotoRetry(page, url, options) {
       // "interrupted by another navigation to chrome-error://chromewebdata/" is
       // the same refusal wearing a different hat: the failed load swaps in an
       // error page, which Playwright reports as a competing navigation.
-      const retryable = /ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|ERR_CONNECTION_RESET|Timeout .* exceeded|chrome-error:\/\//
+      // The same message naming the page's own URL is an earlier attempt that
+      // timed out here but landed in the browser just as the retry started.
+      const retryable = /ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|ERR_CONNECTION_RESET|Timeout .* exceeded|interrupted by another navigation|chrome-error:\/\//
         .test(String(err && err.message));
       if (!retryable || Date.now() > deadline) throw err;
       await page.waitForTimeout(RETRY_DELAY_MS);
