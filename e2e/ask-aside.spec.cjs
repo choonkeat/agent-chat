@@ -2,9 +2,9 @@
 // "Ask aside": select text inside a bubble and, next to "Draft reply", an
 // "Ask aside" button appears -- but only when agent-chat runs inside swe-swe
 // (the iframe has fork_session + parent_url, and features lists aside -- an
-// older swe-swe passes the first two but has no launch page). It opens a small box: the quote
-// (read-only), a question field, and Send. Send is a plain link, opened in a
-// new tab, to the swe-swe launch page:
+// older swe-swe passes the first two but has no launch page). It puts the main
+// text box in aside mode: the quote in a strip above it, and Send (now reading
+// "Ask aside") opens a new tab on the swe-swe launch page:
 //
 //   <parent origin>/api/session/<fork_session>/aside#text=<first message>
 //
@@ -53,6 +53,15 @@ function startServer() {
     });
     setTimeout(() => reject(new Error('Server did not start within 10s')), 10000);
   });
+}
+
+async function stopServer(s) {
+  if (s.proc.exitCode === null) {
+    const gone = new Promise((resolve) => s.proc.once('exit', resolve));
+    s.proc.kill('SIGTERM');
+    await gone;
+  }
+  fs.rmSync(s.dir, { recursive: true, force: true });
 }
 
 const test = base.extend({
@@ -195,66 +204,197 @@ test.describe('Ask aside', () => {
     await aside.click();
     await expect(draft).toBeHidden();
     await expect(aside).toBeHidden();
-    const box = page.locator('#ask-aside-box');
-    await expect(box).toBeVisible();
-    // The quote, read-only, as the markdown the side agent will get.
-    await expect(box.locator('.ask-aside-quote')).toHaveText('> - **Retry** the request with `backoff`\n> - Show an error');
-    const q = box.locator('#ask-aside-question');
-    await expect(q).toBeFocused();
-    // The draft text box is untouched.
-    await expect(page.locator('#chat-input')).toHaveValue('');
+    const strip = page.locator('#aside-strip');
+    const input = page.locator('#chat-input');
+    const send = page.locator('#btn-send');
+    await expect(strip).toBeVisible();
+    // The quote, as the markdown the side agent will get.
+    await expect(strip.locator('.aside-quote')).toHaveText('> - **Retry** the request with `backoff`\n> - Show an error');
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('');
+    await expect(send).toHaveText('Ask aside');
 
-    // Empty question: Send does nothing.
-    const send = box.locator('#ask-aside-send');
-    await expect(send).toHaveAttribute('aria-disabled', 'true');
-    // force: Playwright itself refuses to click an aria-disabled element;
-    // the point is that a real click on it opens nothing.
-    await send.click({ force: true });
+    // No question: nothing opens, and aside mode stays.
+    await send.click();
     await page.waitForTimeout(300);
     expect(page.context().pages().length).toBe(1);
+    await expect(strip).toBeVisible();
 
-    await q.fill('Why backoff and not a fixed delay?');
-    await expect(send).not.toHaveAttribute('aria-disabled', 'true');
-    const href = await send.getAttribute('href');
-    expect(href.startsWith(PARENT + '/api/session/parent-1/aside#text=')).toBe(true);
-    const msg = messageOf(href);
-    const lines = msg.split('\n');
-    expect(lines[0]).toMatch(/^Side question about \[another chat\]\(agent-chats\/[^\s)]+\.md\):$/);
-    expect(lines.slice(1).join('\n')).toBe(
-      '\n> - **Retry** the request with `backoff`\n> - Show an error\n\nWhy backoff and not a fixed delay?');
-    await shot(page, testInfo, '2-ask-aside-box');
-
+    await input.fill('Why backoff and not a fixed delay?');
+    await shot(page, testInfo, '2-aside-mode');
     const [tab] = await Promise.all([
       page.context().waitForEvent('page'),
       send.click(),
     ]);
     await tab.waitForLoadState();
-    expect(tab.url()).toBe(href);
+    expect(tab.url().startsWith(PARENT + '/api/session/parent-1/aside#text=')).toBe(true);
     expect(opened[0]).toBe(PARENT + '/api/session/parent-1/aside');
-    await expect(box).toBeHidden();
+    const lines = messageOf(tab.url()).split('\n');
+    expect(lines[0]).toMatch(/^Side question about \[another chat\]\(agent-chats\/[^\s)]+\.md\):$/);
+    expect(lines.slice(1).join('\n')).toBe(
+      '\n> - **Retry** the request with `backoff`\n> - Show an error\n\nWhy backoff and not a fixed delay?');
+
+    // This chat is back to normal, and got no message.
+    await expect(strip).toHaveCount(0);
+    await expect(send).toHaveText('Send');
+    await expect(page.locator('.bubble.user')).toHaveCount(0);
   });
 
-  test('Ctrl+Enter sends, Escape cancels', async ({ page }) => {
+  async function enterAside(page) {
+    await selectInBubble(page, 'Two ways', 'Retry', 'Show an error');
+    await page.locator('#ask-aside-btn').click();
+    await expect(page.locator('#aside-strip')).toBeVisible();
+  }
+
+  async function routeParent(page) {
     await page.context().route(PARENT + '/**', (route) =>
       route.fulfill({ status: 200, contentType: 'text/html', body: 'ok' }));
+  }
+
+  test('files go along, and the half-typed draft and its file come back', async ({ page }) => {
+    await routeParent(page);
     await openWithPlan(page, embedded(server.url));
+    const input = page.locator('#chat-input');
+    const chips = page.locator('#file-staging .file-chip');
+    const file = (name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from('hello ' + name) });
 
-    await selectInBubble(page, 'Two ways', 'Retry', 'Show an error');
-    await page.locator('#ask-aside-btn').click();
-    await expect(page.locator('#ask-aside-box')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#ask-aside-box')).toBeHidden();
-    expect(page.context().pages().length).toBe(1);
+    await input.fill('half-typed draft');
+    await page.locator('#file-picker').setInputFiles(file('for-this-chat.txt'));
+    await expect(chips).toHaveCount(1);
+    await expect(page.locator('#btn-send')).toBeEnabled();
 
-    await selectInBubble(page, 'Two ways', 'Retry', 'Show an error');
-    await page.locator('#ask-aside-btn').click();
-    await page.locator('#ask-aside-question').fill('quick one');
+    await enterAside(page);
+    await expect(input).toHaveValue('');
+    await expect(chips).toHaveCount(0);
+    await page.locator('#file-picker').setInputFiles(file('for-the-side.txt'));
+    await expect(chips).toHaveCount(1);
+    await expect(page.locator('#btn-send')).toBeEnabled();
+    await input.fill('What is in this file?');
+
     const [tab] = await Promise.all([
       page.context().waitForEvent('page'),
-      page.locator('#ask-aside-question').press('Control+Enter'),
+      input.press('Control+Enter'),
     ]);
     await tab.waitForLoadState();
-    expect(messageOf(tab.url())).toMatch(/\n\nquick one$/);
-    await expect(page.locator('#ask-aside-box')).toBeHidden();
+    const msg = messageOf(tab.url());
+    const m = msg.match(/\n\nWhat is in this file\?\n\nAttached files:\n  (\/\S+) \(text\/plain[^)]*, [^)]+\)$/);
+    expect(m, msg).toBeTruthy();
+    expect(fs.readFileSync(m[1], 'utf8')).toBe('hello for-the-side.txt');
+    expect(msg).not.toContain('for-this-chat');
+
+    await expect(input).toHaveValue('half-typed draft');
+    await expect(chips).toHaveCount(1);
+    await expect(chips).toContainText('for-this-chat.txt');
+  });
+
+  test('the side chat shows the attached files like any other chat', async ({ page }, testInfo) => {
+    await routeParent(page);
+    await openWithPlan(page, embedded(server.url));
+    await enterAside(page);
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    await page.locator('#file-picker').setInputFiles([
+      { name: 'my photo #1.png', mimeType: 'image/png', buffer: png },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') },
+    ]);
+    await expect(page.locator('#file-staging .file-chip')).toHaveCount(2);
+    await expect(page.locator('#btn-send')).toBeEnabled();
+    await page.locator('#chat-input').fill('What is this?');
+    const [tab] = await Promise.all([
+      page.context().waitForEvent('page'),
+      page.locator('#btn-send').click(),
+    ]);
+    await tab.waitForLoadState();
+
+    // The side session is another agent-chat; swe-swe hands it the text. The
+    // browser reaches one port only, so it takes the first chat's place.
+    await stopServer(server);
+    server = null;
+    const side = await startServer();
+    try {
+      const res = await fetch(`${side.url}/mcp/orchestrator`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 1, method: 'tools/call',
+          params: { name: 'send_chat_message', arguments: { text: messageOf(tab.url()) } },
+        }),
+      });
+      expect(await res.text()).toContain('message pushed');
+      await gotoRetry(tab, side.url);
+      const bubble = tab.locator('.bubble.user');
+      await expect(bubble).toContainText('What is this?');
+      await expect(bubble).not.toContainText('Attached files:');
+      const img = bubble.locator('img.file-thumb');
+      await expect(img).toHaveAttribute('title', 'my photo #1.png');
+      await expect.poll(() => img.evaluate((el) => el.naturalWidth)).toBe(1);
+      const link = bubble.locator('a.file-attachment-link');
+      await expect(link).toHaveText('notes.txt');
+      const href = await link.evaluate((el) => el.href);
+      expect(await tab.evaluate((u) => fetch(u).then((r) => r.text()), href)).toBe('hello');
+      await shot(tab, testInfo, '3-side-chat');
+    } finally {
+      await stopServer(side);
+      server = await startServer();
+    }
+  });
+
+  test('X and Escape leave aside mode; a reload during it keeps the draft', async ({ page }) => {
+    await openWithPlan(page, embedded(server.url));
+    const input = page.locator('#chat-input');
+    await input.fill('keep me');
+
+    await enterAside(page);
+    await input.fill('never mind');
+    await page.locator('#aside-strip button').click();
+    await expect(page.locator('#aside-strip')).toHaveCount(0);
+    await expect(input).toHaveValue('keep me');
+
+    await enterAside(page);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#aside-strip')).toHaveCount(0);
+    await expect(input).toHaveValue('keep me');
+    expect(page.context().pages().length).toBe(1);
+
+    await enterAside(page);
+    await input.fill('a side question');
+    await page.waitForTimeout(500); // longer than the draft-save delay
+    await page.reload();
+    await expect(input).toHaveValue('keep me');
+    await input.fill('');
+  });
+
+  test('asking aside again swaps the quote and keeps the question and the draft', async ({ page }) => {
+    await openWithPlan(page, embedded(server.url));
+    const input = page.locator('#chat-input');
+    await input.fill('keep me');
+    await enterAside(page);
+    await input.fill('my question');
+    await selectInBubble(page, 'Two ways', 'Two ways', 'the upload');
+    await page.locator('#ask-aside-btn').click();
+    await expect(page.locator('#aside-strip .aside-quote')).toHaveText('> Two ways to fix the upload');
+    await expect(input).toHaveValue('my question');
+    await page.keyboard.press('Escape');
+    await expect(input).toHaveValue('keep me');
+    await input.fill('');
+  });
+
+  test('spoken words land in the box instead of going to this chat', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.webkitSpeechRecognition = class { start() {} abort() {} };
+    });
+    await openWithPlan(page, embedded(server.url));
+    await enterAside(page);
+    await page.evaluate(() => {
+      voiceMode = true;
+      startListening();
+      const say = (t) => voiceRecognition.onresult({ results: [Object.assign([{ transcript: t }], { isFinal: true })] });
+      say('why backoff');
+      startListening();
+      say('and not a fixed delay');
+    });
+    await expect(page.locator('#chat-input')).toHaveValue('why backoff and not a fixed delay');
+    await expect(page.locator('.bubble.user')).toHaveCount(0);
+    // The mic starts again by itself, so the question can go on.
+    await expect.poll(() => page.evaluate(() => isListening)).toBe(true);
   });
 });

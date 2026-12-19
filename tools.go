@@ -938,7 +938,8 @@ func registerOrchestratorTools(server *mcp.Server, bus *EventBus) {
 				IsError: true,
 			}, nil, nil
 		}
-		bus.ReceiveUserMessage(params.Text, nil, "")
+		text, files := adoptAsideFiles(params.Text)
+		bus.ReceiveUserMessage(text, files, "")
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{&mcp.TextContent{Text: "message pushed"}},
 		}, nil, nil

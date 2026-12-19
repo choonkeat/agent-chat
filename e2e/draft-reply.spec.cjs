@@ -205,6 +205,27 @@ test.describe('Draft reply', () => {
     await expect(input).toHaveValue('> - Drop the file silently\n\n');
   });
 
+  test('a numbered item keeps its number', async ({ page }) => {
+    await gotoRetry(page, server.url);
+    const input = page.locator('#chat-input');
+    await expect(input).toBeEnabled({ timeout: 5000 });
+    await page.evaluate((a) => window.addAgentMessage(a, null, null, Date.now()),
+      'Steps:\n\n4. alpha one\n5. beta two\n   1. inner one\n   2. inner two\n6. gamma three\n7. delta four');
+    const quote = async (from, to) => {
+      await input.fill('');
+      await selectInBubble(page, 'Steps', from, to);
+      await page.locator('#draft-reply-btn').click();
+      return (await input.inputValue()).trimEnd();
+    };
+    expect(await quote('gamma', 'three')).toBe('> 6. gamma three');
+    expect(await quote('gamma', 'four')).toBe('> 6. gamma three\n> 7. delta four');
+    expect(await quote('alpha', 'one')).toBe('> 4. alpha one');
+    // Two lists deep: both keep their place.
+    expect(await quote('inner two', 'three')).toMatch(/^> 5\. +2\. inner two\n> 6\. gamma three$|^> 5\. \n> +2\. inner two\n> 6\. gamma three$/);
+    expect(await page.locator('[data-quote-start]').count()).toBe(0);
+    await input.fill('');
+  });
+
   test('typed text stays, and the quote goes after it', async ({ page }) => {
     await gotoRetry(page, server.url);
     const input = page.locator('#chat-input');
@@ -246,4 +267,51 @@ test.describe('Draft reply', () => {
     await page.evaluate(() => window.getSelection().removeAllRanges());
     await expect(page.locator('#draft-reply-btn')).toBeHidden();
   });
+
+  // Phones show their own Copy menu above a selection, or below it when there
+  // is no room above. Ours goes on the opposite side.
+  for (const touch of [true, false]) {
+    test(`${touch ? 'touch' : 'desktop'}: button side for a selection at the top, middle and bottom`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 700 });
+      await page.addInitScript((touch) => {
+        const real = window.matchMedia.bind(window);
+        window.matchMedia = (q) => q === '(pointer: coarse)' ? { matches: touch } : real(q);
+      }, touch);
+      await gotoRetry(page, server.url);
+      await expect(page.locator('#chat-input')).toBeEnabled({ timeout: 5000 });
+      await page.evaluate((a) => window.addAgentMessage(a, null, null, Date.now()), 'pick this line');
+      const sideAt = async (top) => {
+        // Pin the bubble so the selection sits exactly where the case needs it.
+        await page.evaluate((top) => {
+          const b = [...document.querySelectorAll('.bubble')].find(x => x.textContent.includes('pick this'));
+          Object.assign(b.style, { position: 'fixed', left: '20px', top: top + 'px', zIndex: 5 });
+          window.getSelection().removeAllRanges();
+        }, top);
+        await selectInBubble(page, 'pick this', 'pick', 'line');
+        // Placement runs in the next frame; until then the button is still
+        // where the previous selection put it.
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        return page.evaluate(() => {
+          const s = window.getSelection().getRangeAt(0).getBoundingClientRect();
+          const b = document.getElementById('draft-reply-btn').getBoundingClientRect();
+          const cut = b.top < 0 || b.bottom > innerHeight ? ', cut off' : '';
+          const near = (gap) => gap >= 0 && gap <= 10;
+          if (near(s.top - b.bottom)) return 'above' + cut;
+          if (near(b.top - s.bottom)) return 'below' + cut;
+          return 'over';
+        });
+      };
+      // No room above for ours either: it keeps its place and is cut off by the
+      // screen edge, never moved onto the selected text.
+      expect(await sideAt(10)).toBe(touch ? 'above, cut off' : 'below');
+      expect(await sideAt(60)).toBe(touch ? 'above' : 'below');
+      expect(await sideAt(190)).toBe(touch ? 'above' : 'below');
+      expect(await sideAt(230)).toBe('below');
+      expect(await sideAt(300)).toBe('below');
+      expect(await sideAt(590)).toBe('below');
+      // Too low for a button under it: desktop flips up; touch must not join
+      // the native menu up there, so it is cut off by the bottom edge.
+      expect(await sideAt(655)).toBe(touch ? 'below, cut off' : 'above');
+    });
+  }
 });
