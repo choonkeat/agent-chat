@@ -6491,7 +6491,7 @@ function startPlaybackMode(url) {
 // Whole bubble selected → the bubble's own markdown source (data-md), exactly.
 // Part of a bubble → the selected piece of the page, turned back into markdown
 // (lists, bold, code, links, code blocks, tables, nested quotes). A numbered
-// list restarts at 1 there, because the piece no longer knows where it began.
+// item keeps the number it has on the page.
 
 var draftReplyBtn = null;
 var draftReplyRange = null; // the selection the button was shown for
@@ -6562,7 +6562,8 @@ function domNodeToMarkdown(n, ctx) {
     }
     case 'ul': case 'ol': {
       var items = '';
-      var num = 0;
+      // data-quote-start: where a partly selected list begins (selectionToMarkdown).
+      var num = tag === 'ol' ? (+n.getAttribute('data-quote-start') || n.start) - 1 : 0;
       for (var li = n.firstChild; li; li = li.nextSibling) {
         if (li.nodeType !== 1 || li.tagName.toLowerCase() !== 'li') continue;
         num++;
@@ -6609,6 +6610,16 @@ function wrapInline(mark, s) {
 function selectionToMarkdown(range, bubble) {
   var visible = draftReplySqueeze(draftReplyVisibleText(bubble));
   if (visible && draftReplySqueeze(range.toString()) === visible) return bubble.dataset.md;
+  // A numbered list the selection starts inside loses its earlier items in the
+  // clone, so note the number of the first one kept. The clone copies the note.
+  var noted = [];
+  for (var at = range.startContainer, kid = at.childNodes[range.startOffset] || null; at && at !== bubble; kid = at, at = at.parentNode) {
+    if (at.nodeName !== 'OL') continue;
+    var number = at.start;
+    for (var c = at.firstChild; c && c !== kid; c = c.nextSibling) if (c.nodeName === 'LI') number++;
+    at.setAttribute('data-quote-start', number);
+    noted.push(at);
+  }
   var frag = range.cloneContents();
   var anc = range.commonAncestorContainer;
   if (anc.nodeType !== 1) anc = anc.parentNode;
@@ -6619,6 +6630,7 @@ function selectionToMarkdown(range, bubble) {
     while (wrapper.firstChild) shell.appendChild(wrapper.firstChild);
     wrapper.appendChild(shell);
   }
+  noted.forEach(function (ol) { ol.removeAttribute('data-quote-start'); });
   return domToMarkdown(wrapper);
 }
 

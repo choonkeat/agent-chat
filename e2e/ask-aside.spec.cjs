@@ -55,6 +55,15 @@ function startServer() {
   });
 }
 
+async function stopServer(s) {
+  if (s.proc.exitCode === null) {
+    const gone = new Promise((resolve) => s.proc.once('exit', resolve));
+    s.proc.kill('SIGTERM');
+    await gone;
+  }
+  fs.rmSync(s.dir, { recursive: true, force: true });
+}
+
 const test = base.extend({
   page: async ({}, use) => {
     const browser = await chromium.connectOverCDP(CDP_ENDPOINT, {
@@ -276,6 +285,57 @@ test.describe('Ask aside', () => {
     await expect(input).toHaveValue('half-typed draft');
     await expect(chips).toHaveCount(1);
     await expect(chips).toContainText('for-this-chat.txt');
+  });
+
+  test('the side chat shows the attached files like any other chat', async ({ page }, testInfo) => {
+    await routeParent(page);
+    await openWithPlan(page, embedded(server.url));
+    await enterAside(page);
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    await page.locator('#file-picker').setInputFiles([
+      { name: 'my photo #1.png', mimeType: 'image/png', buffer: png },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') },
+    ]);
+    await expect(page.locator('#file-staging .file-chip')).toHaveCount(2);
+    await expect(page.locator('#btn-send')).toBeEnabled();
+    await page.locator('#chat-input').fill('What is this?');
+    const [tab] = await Promise.all([
+      page.context().waitForEvent('page'),
+      page.locator('#btn-send').click(),
+    ]);
+    await tab.waitForLoadState();
+
+    // The side session is another agent-chat; swe-swe hands it the text. The
+    // browser reaches one port only, so it takes the first chat's place.
+    await stopServer(server);
+    server = null;
+    const side = await startServer();
+    try {
+      const res = await fetch(`${side.url}/mcp/orchestrator`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 1, method: 'tools/call',
+          params: { name: 'send_chat_message', arguments: { text: messageOf(tab.url()) } },
+        }),
+      });
+      expect(await res.text()).toContain('message pushed');
+      await gotoRetry(tab, side.url);
+      const bubble = tab.locator('.bubble.user');
+      await expect(bubble).toContainText('What is this?');
+      await expect(bubble).not.toContainText('Attached files:');
+      const img = bubble.locator('img.file-thumb');
+      await expect(img).toHaveAttribute('title', 'my photo #1.png');
+      await expect.poll(() => img.evaluate((el) => el.naturalWidth)).toBe(1);
+      const link = bubble.locator('a.file-attachment-link');
+      await expect(link).toHaveText('notes.txt');
+      const href = await link.evaluate((el) => el.href);
+      expect(await tab.evaluate((u) => fetch(u).then((r) => r.text()), href)).toBe('hello');
+      await shot(tab, testInfo, '3-side-chat');
+    } finally {
+      await stopServer(side);
+      server = await startServer();
+    }
   });
 
   test('X and Escape leave aside mode; a reload during it keeps the draft', async ({ page }) => {

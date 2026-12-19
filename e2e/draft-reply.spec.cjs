@@ -205,6 +205,27 @@ test.describe('Draft reply', () => {
     await expect(input).toHaveValue('> - Drop the file silently\n\n');
   });
 
+  test('a numbered item keeps its number', async ({ page }) => {
+    await gotoRetry(page, server.url);
+    const input = page.locator('#chat-input');
+    await expect(input).toBeEnabled({ timeout: 5000 });
+    await page.evaluate((a) => window.addAgentMessage(a, null, null, Date.now()),
+      'Steps:\n\n4. alpha one\n5. beta two\n   1. inner one\n   2. inner two\n6. gamma three\n7. delta four');
+    const quote = async (from, to) => {
+      await input.fill('');
+      await selectInBubble(page, 'Steps', from, to);
+      await page.locator('#draft-reply-btn').click();
+      return (await input.inputValue()).trimEnd();
+    };
+    expect(await quote('gamma', 'three')).toBe('> 6. gamma three');
+    expect(await quote('gamma', 'four')).toBe('> 6. gamma three\n> 7. delta four');
+    expect(await quote('alpha', 'one')).toBe('> 4. alpha one');
+    // Two lists deep: both keep their place.
+    expect(await quote('inner two', 'three')).toMatch(/^> 5\. +2\. inner two\n> 6\. gamma three$|^> 5\. \n> +2\. inner two\n> 6\. gamma three$/);
+    expect(await page.locator('[data-quote-start]').count()).toBe(0);
+    await input.fill('');
+  });
+
   test('typed text stays, and the quote goes after it', async ({ page }) => {
     await gotoRetry(page, server.url);
     const input = page.locator('#chat-input');
