@@ -6679,9 +6679,6 @@ function ensureDraftReplyBtn() {
 // (Safari, inside swe-swe, 2026-12-19): still below with 217px of room, above
 // with 226px. Far more than the menu's own 44px; why is not known.
 var NATIVE_MENU_ROOM = 222;
-// Clear of the round drag handles at both ends of a phone selection (about
-// 14px), so ours never sits on one.
-var TOUCH_GAP = 16;
 
 function hasNativeSelectionMenu() {
   return isMobile || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
@@ -6689,9 +6686,9 @@ function hasNativeSelectionMenu() {
 
 // Show the button under where the selection ends, kept inside the screen. On a
 // phone it goes on the opposite side of the selection from the native menu, and
-// is not shown at all when it does not fit there: on top of the selected text it
-// would get in the way of adjusting the selection. Scrolling down a little makes
-// room, and the button comes back.
+// keeps its place beside the text even when that is partly off the screen: moved
+// onto the selected text it would get in the way of adjusting the selection. The
+// part still showing tells the user to scroll it into view.
 function updateDraftReplyBtn() {
   var sel = window.getSelection();
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !chatInput || chatInput.disabled) {
@@ -6733,14 +6730,8 @@ function updateDraftReplyBtn() {
   var anchor = last;
   if (hasNativeSelectionMenu()) {
     if (first.top < NATIVE_MENU_ROOM) {
-      top = first.top - h - TOUCH_GAP;
+      top = first.top - h - 8;
       anchor = first;
-    } else {
-      top = last.bottom + TOUCH_GAP;
-    }
-    if (top < 4 || top > window.innerHeight - h) {
-      hideDraftReplyBtn();
-      return;
     }
   } else if (top > lowest) {
     top = Math.max(margin, last.top - h - 8);
