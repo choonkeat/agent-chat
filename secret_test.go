@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -33,6 +34,7 @@ func withFreshSecrets(t *testing.T) (eventLog string, logged *bytes.Buffer) {
 	mcpAppBaseDir = func() (string, error) { return dir, nil }
 	logged = &bytes.Buffer{}
 	log.SetOutput(logged)
+	useTempDirs(t)
 	t.Cleanup(func() {
 		b.Close()
 		secrets, bus, mcpAppBaseDir = oldSecrets, oldBus, oldDir
@@ -341,13 +343,96 @@ func useLongCacheDir(t *testing.T) (tmp string) {
 	orig := mcpAppBaseDir
 	mcpAppBaseDir = func() (string, error) { return long, nil }
 	t.Cleanup(func() { mcpAppBaseDir = orig })
+	return useTempDirs(t)
+}
+
+// useTempDirs points both temp folders at a short fresh one.
+func useTempDirs(t *testing.T) (tmp string) {
+	t.Helper()
 	tmp, err := os.MkdirTemp("/tmp", "ac")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
+	old := sharedTempDir
+	sharedTempDir = tmp
+	t.Cleanup(func() { sharedTempDir = old; os.RemoveAll(tmp) })
 	t.Setenv("TMPDIR", tmp)
 	return tmp
+}
+
+// takeLen runs with-secret for K and fails unless the command got fakeSecret.
+func takeLen(t *testing.T, port string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if code := runWithSecret([]string{"--port", port, "K", "--", "sh", "-c", `printf %s "${#K}"`}, nil, &out, &errOut); code != 0 || out.String() != "19" {
+		t.Fatalf("code %d, stdout %q: %s", code, out.String(), errOut.String())
+	}
+}
+
+// deadSocket leaves a socket file at path that nothing listens on, as a
+// network disk or another container sharing the home folder does.
+func deadSocket(t *testing.T, path string) {
+	t.Helper()
+	os.Remove(path)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	ln.Close()
+}
+
+// Any one socket file may be dead or gone; the other must do.
+func TestWithSecretSurvivesOneDeadSocket(t *testing.T) {
+	withFreshSecrets(t)
+	port := startTakeServer(t)
+	saveForTest("K", fakeSecret)
+	paths, err := secretSocketPaths(testSocketPort)
+	if err != nil || len(paths) != 2 {
+		t.Fatalf("%v %v", paths, err)
+	}
+	for _, p := range paths {
+		deadSocket(t, p)
+		takeLen(t, port)
+		os.Remove(p)
+		takeLen(t, port)
+		if err := listenSecretSocket(testSocketPort); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// With every file dead, with-secret says how to repair it, and asking for a
+// secret again does.
+func TestEnsureSecretSocketRepairs(t *testing.T) {
+	withFreshSecrets(t)
+	port := startTakeServer(t)
+	saveForTest("K", fakeSecret)
+	paths, _ := secretSocketPaths(testSocketPort)
+	for _, p := range paths {
+		deadSocket(t, p)
+	}
+	var out, errOut bytes.Buffer
+	if code := runWithSecret([]string{"--port", port, "K", "--", "true"}, nil, &out, &errOut); code != withSecretFailed || !strings.Contains(errOut.String(), "call request_secret again") {
+		t.Fatalf("code %d %q", code, errOut.String())
+	}
+	if err := ensureSecretSocket(testSocketPort); err != nil {
+		t.Fatal(err)
+	}
+	takeLen(t, port)
+}
+
+// When no socket can work, the check that runs before the pop-up says so.
+func TestEnsureSecretSocketFailsWhenNoneWorks(t *testing.T) {
+	withFreshSecrets(t)
+	tmp := useLongCacheDir(t)
+	if err := os.WriteFile(filepath.Join(tmp, "agent-chat-"+strconv.Itoa(os.Getuid())), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testSocketPort++
+	if err := ensureSecretSocket(testSocketPort); err == nil {
+		t.Fatal("no error")
+	}
 }
 
 // A long home or cache path must not break with-secret: the socket moves to a
@@ -364,10 +449,11 @@ func TestWithSecretLongCachePath(t *testing.T) {
 	if out.String() != "19" {
 		t.Errorf("stdout %q", out.String())
 	}
-	p, err := secretSocketPath(testSocketPort)
-	if err != nil {
-		t.Fatal(err)
+	paths, err := secretSocketPaths(testSocketPort)
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("%v %v", paths, err)
 	}
+	p := paths[0]
 	if !strings.HasPrefix(p, tmp) {
 		t.Errorf("socket at %s, want under %s", p, tmp)
 	}
@@ -389,7 +475,8 @@ func TestSecretSocketRefusesPlantedFolder(t *testing.T) {
 	if err := listenSecretSocket(testSocketPort); err == nil {
 		t.Fatal("listened in a planted folder")
 	}
-	if _, err := socketClient(testSocketPort); err == nil {
+	paths, _ := secretSocketPaths(testSocketPort)
+	if _, err := socketClient(paths[0]); err == nil {
 		t.Fatal("client trusted a planted folder")
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {

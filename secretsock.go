@@ -21,7 +21,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"time"
 )
 
 const secretTakePath = "/api/secret/take"
@@ -30,23 +32,36 @@ const secretTakePath = "/api/secret/take"
 // takes: macOS allows 104 bytes including the ending zero, Linux 108.
 const maxSocketPath = 103
 
-// secretSocketPath is where the socket for port lives: in agent-chat's cache
-// folder, or, when that path is too long for a socket, in a folder of this
-// account's own inside the temp folder.
-func secretSocketPath(port int) (string, error) {
-	base, err := mcpAppBaseDir()
-	if err != nil {
-		return "", err
-	}
+// sharedTempDir is tried as well as $TMPDIR, which an agent may set
+// differently for the commands it runs than agent-chat has it.
+var sharedTempDir = "/tmp"
+
+// secretSocketPaths is where the socket for port may live, in the order
+// with-secret tries them. agent-chat listens on all of them, because any one
+// can fail: the home folder may be a network disk that has no working sockets,
+// or be shared with another container whose agent-chat uses the same port and
+// replaces the file; the temp folder may be cleaned while agent-chat runs.
+// Temp comes first, being the one least likely to be shared.
+func secretSocketPaths(port int) ([]string, error) {
 	name := strconv.Itoa(port) + ".sock"
-	if p := filepath.Join(base, "secret-sockets", name); len(p) <= maxSocketPath {
-		return p, nil
+	mine := "agent-chat-" + strconv.Itoa(os.Getuid())
+	candidates := []string{filepath.Join(os.TempDir(), mine, name)}
+	if runtime.GOOS != "windows" {
+		candidates = append(candidates, filepath.Join(sharedTempDir, mine, name))
 	}
-	p := filepath.Join(os.TempDir(), "agent-chat-"+strconv.Itoa(os.Getuid()), name)
-	if len(p) > maxSocketPath {
-		return "", errors.New("the cache and temp folder paths are too long for the secret socket; set TMPDIR to a short folder")
+	if base, err := mcpAppBaseDir(); err == nil {
+		candidates = append(candidates, filepath.Join(base, "secret-sockets", name))
 	}
-	return p, nil
+	var paths []string
+	for _, p := range candidates {
+		if len(p) <= maxSocketPath && !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, errors.New("the cache and temp folder paths are too long for the secret socket; set TMPDIR to a short folder")
+	}
+	return paths, nil
 }
 
 // checkSocketDir makes sure dir is a real folder (not a link), owned by this
@@ -94,14 +109,64 @@ func startedByAgent(pid int) error {
 
 type peerPIDKey struct{}
 
-// listenSecretSocket serves the take endpoint on the socket for port. A
-// leftover socket file from an earlier agent-chat on the same port is
-// replaced: the port is ours, so that one has stopped.
+// listenSecretSocket serves the take endpoint on every socket path for port
+// that works. It fails only when none does.
 func listenSecretSocket(port int) error {
-	path, err := secretSocketPath(port)
+	paths, err := secretSocketPaths(port)
 	if err != nil {
 		return err
 	}
+	var errs []error
+	for _, path := range paths {
+		if err := listenSecretSocketAt(path); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+		} else if err := reachesMe(path); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) == len(paths) {
+		return errors.Join(errs...)
+	}
+	return nil
+}
+
+// reachesMe connects to path as with-secret would and checks that this
+// process answers. A file that is there proves neither.
+func reachesMe(path string) error {
+	c, err := net.DialTimeout("unix", path, 2*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if !peerPIDSupported {
+		return nil
+	}
+	if pid, err := peerPID(c); err != nil || pid != os.Getpid() {
+		return fmt.Errorf("%s: another program answers there", path)
+	}
+	return nil
+}
+
+// ensureSecretSocket makes sure with-secret can reach this process, listening
+// again if the files were removed or replaced since startup. Called before the
+// user is asked for a secret, so nobody types one that cannot be used.
+func ensureSecretSocket(port int) error {
+	paths, err := secretSocketPaths(port)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if reachesMe(path) == nil {
+			return nil
+		}
+	}
+	return listenSecretSocket(port)
+}
+
+// listenSecretSocketAt serves the take endpoint at path. A leftover socket
+// file from an earlier agent-chat on the same port is replaced: the port is
+// ours, so that one has stopped.
+func listenSecretSocketAt(path string) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -172,15 +237,8 @@ func handleSecretTake(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"value": v})
 }
 
-// socketClient talks HTTP over the secret socket for port.
-func socketClient(port int) (*http.Client, error) {
-	path, err := secretSocketPath(port)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("no agent-chat is running on port %d", port)
-	}
+// socketClient talks HTTP over the secret socket at path.
+func socketClient(path string) (*http.Client, error) {
 	if err := checkSocketDir(filepath.Dir(path)); err != nil {
 		return nil, err
 	}

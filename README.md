@@ -81,9 +81,11 @@ content. The agent still receives what the user typed. After agent-chat
 restarts it has forgotten the secret, so it can no longer hide new copies.
 
 `with-secret` fetches the value from agent-chat over a socket file that only
-your account can open, not over the chat port. It sits in agent-chat's cache
-folder, or in a private `agent-chat-<user id>` folder in the temp folder when the
-cache path is too long for a socket file. On Linux and macOS, agent-chat
+your account can open, not over the chat port. There is one in a private
+`agent-chat-<user id>` folder in the temp folder and one in agent-chat's cache
+folder; either is enough, so a home folder on a network disk or shared between
+containers does not break it. Agent-chat checks that one works before it shows
+the pop-up. On Linux and macOS, agent-chat
 also checks which program is asking and answers only programs started by its
 own agent: agent-chat's session leader, normally the agent itself. Agents in
 other sessions on the same machine are refused. On Windows the socket file is

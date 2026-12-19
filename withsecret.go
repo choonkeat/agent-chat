@@ -130,35 +130,68 @@ func runWithSecret(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	return 0
 }
 
+// takeSecret asks at each socket path until one gives the value. When none
+// does, an answer from an agent-chat says more than a failed connection.
 func takeSecret(port int, name string) (string, error) {
-	client, err := socketClient(port)
+	paths, err := secretSocketPaths(port)
 	if err != nil {
 		return "", err
+	}
+	var refusal error
+	var failures []error
+	for _, path := range paths {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		v, answered, err := takeSecretAt(path, name)
+		if err == nil {
+			return v, nil
+		}
+		if answered && refusal == nil {
+			refusal = err
+		}
+		failures = append(failures, err)
+	}
+	if refusal != nil {
+		return "", refusal
+	}
+	if len(failures) == 0 {
+		return "", fmt.Errorf("no agent-chat is running on port %d", port)
+	}
+	return "", fmt.Errorf("cannot reach agent-chat on port %d (call request_secret again to repair the connection): %w", port, errors.Join(failures...))
+}
+
+// takeSecretAt asks at one socket path. answered: something replied, even if
+// only to refuse.
+func takeSecretAt(path, name string) (value string, answered bool, err error) {
+	client, err := socketClient(path)
+	if err != nil {
+		return "", false, err
 	}
 	client.Timeout = 10 * time.Second
 	body, _ := json.Marshal(map[string]string{"name": name})
 	res, err := client.Post("http://agent-chat"+secretTakePath, "application/json", bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer res.Body.Close()
 	switch res.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		return "", errors.New("not saved (or agent-chat restarted) — ask the user with the request_secret tool")
+		return "", true, errors.New("not saved (or agent-chat restarted) — ask the user with the request_secret tool")
 	case http.StatusForbidden:
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 500))
-		return "", errors.New(strings.TrimSpace(string(msg)))
+		return "", true, errors.New(strings.TrimSpace(string(msg)))
 	default:
-		return "", fmt.Errorf("agent-chat answered %s", res.Status)
+		return "", true, fmt.Errorf("agent-chat answered %s", res.Status)
 	}
 	var b struct {
 		Value string `json:"value"`
 	}
 	if json.NewDecoder(io.LimitReader(res.Body, 8*secretMaxBytes)).Decode(&b) != nil || b.Value == "" {
-		return "", errors.New("unreadable answer from agent-chat")
+		return "", true, errors.New("unreadable answer from agent-chat")
 	}
-	return b.Value, nil
+	return b.Value, true, nil
 }
 
 type maskPattern struct{ find, show []byte }
@@ -249,8 +282,18 @@ func withSecretLine(name string) string {
 		exe = "agent-chat"
 	}
 	line := exe + " with-secret "
-	if u, err := url.Parse(uiURL); err == nil && u.Port() != "" {
-		line += "--port " + u.Port() + " "
+	if port := uiPort(); port != 0 {
+		line += "--port " + strconv.Itoa(port) + " "
 	}
 	return line + name + ` -- sh -c 'your command using "$` + name + `"'`
+}
+
+// uiPort is the port the chat page is served on, 0 when unknown.
+func uiPort() int {
+	u, err := url.Parse(uiURL)
+	if err != nil {
+		return 0
+	}
+	port, _ := strconv.Atoi(u.Port())
+	return port
 }
