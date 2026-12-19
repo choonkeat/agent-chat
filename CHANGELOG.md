@@ -2,6 +2,16 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [0.24.0] — 2026-12-19
+
+### Changes
+- **Side-conversation logs stay in step with the original chat.** Two new
+  tools for swe-swe: chatlog_close and chatlog_reopen. When the original
+  chat's log is committed, swe-swe freezes each side chat's log. When a
+  side chat is brought back again, it re-opens that log. Neither changes
+  whether the agent is waiting for you, and a discarded log stays
+  discarded. Needs a swe-swe that uses them.
+
 ## [0.23.0] — 2026-12-18
 
 ### Changes
