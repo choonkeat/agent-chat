@@ -254,7 +254,7 @@ func (s *chatLogStream) recoverFromHistory(history []Event) {
 	assetsDir := exportAssetsDir(s.mdPath)
 	for _, e := range history {
 		switch e.Type {
-		case "userMessage", "agentMessage", "verbalReply", "mcpApp", "mcpAppCall", "card":
+		case "userMessage", "agentMessage", "verbalReply", "mcpApp", "mcpAppCall":
 		default:
 			continue
 		}
@@ -536,7 +536,7 @@ func (s *chatLogStream) HandleEvent(e Event) {
 		return
 	}
 	switch e.Type {
-	case "userMessage", "agentMessage", "verbalReply", "mcpApp", "mcpAppCall", "card":
+	case "userMessage", "agentMessage", "verbalReply", "mcpApp", "mcpAppCall":
 	default:
 		return
 	}

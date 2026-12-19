@@ -919,9 +919,6 @@ func agentWaitingJSON(bus *EventBus) ([]byte, error) {
 }
 
 func registerOrchestratorTools(server *mcp.Server, bus *EventBus) {
-	registerCardTool(server, bus)
-	registerSideLogTools(server, bus)
-
 	type PushMessageParams struct {
 		Text string `json:"text" jsonschema:"Message text to inject into the chat"`
 	}

@@ -86,9 +86,6 @@ type Event struct {
 	App *McpApp `json:"app,omitempty"`
 	// AppCall is a page's tool run of an "mcpAppCall" event (mcpappcall.go).
 	AppCall *McpAppCall `json:"appCall,omitempty"`
-	// Card is the payload of a "card" event (card.go): posted by the embedder
-	// for the user, never queued for the agent.
-	Card *Card `json:"card,omitempty"`
 }
 
 // ExportResult carries the bytes a browser POSTed back for an export request,
