@@ -1934,82 +1934,53 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   background: var(--bg-elevated);
 }
 
-/* The Ask aside box: quote + question + Send, above the composer. */
-#ask-aside-box {
-  position: fixed;
-  z-index: 1001;
-  left: 12px;
-  right: 12px;
-  bottom: 96px;
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+/* Aside mode: the text box is writing a question for a new side session. The
+   strip above it shows the quote and the way out. */
+#aside-strip {
+  margin-top: 0.5rem;
+  padding: 4px 4px 8px 10px;
+  border-left: 3px solid #2563eb;
+  border-radius: 4px;
   background: var(--bg-secondary);
   color: var(--text-primary);
-  border: 1px solid var(--border-secondary);
-  border-radius: 12px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  font-size: 0.85rem;
 }
-#ask-aside-box .ask-aside-title {
-  font-weight: 600;
-  font-size: 0.9rem;
+#aside-strip .aside-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
-#ask-aside-box .ask-aside-hint {
-  font-weight: normal;
-  font-size: 0.8rem;
+#aside-strip .aside-hint {
   opacity: 0.7;
 }
-#ask-aside-box .ask-aside-quote {
-  margin: 0;
-  max-height: 8rem;
-  overflow: auto;
-  padding: 6px 8px;
-  white-space: pre-wrap;
-  font-size: 0.8rem;
-  opacity: 0.85;
-  border-left: 3px solid var(--border-secondary);
-}
-#ask-aside-box textarea {
-  width: 100%;
-  box-sizing: border-box;
-  font: inherit;
-  padding: 6px 8px;
-  resize: vertical;
-  background: var(--bg-primary, transparent);
+#aside-strip button {
+  width: 36px;
+  height: 36px;
+  border: none;
+  background: transparent;
   color: inherit;
-  border: 1px solid var(--border-secondary);
-  border-radius: 8px;
-}
-#ask-aside-box .ask-aside-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-#ask-aside-box .ask-aside-actions button,
-#ask-aside-box .ask-aside-actions a {
-  min-height: 32px;
-  padding: 0 14px;
-  display: inline-flex;
-  align-items: center;
-  border-radius: 16px;
-  border: 1px solid var(--border-secondary);
-  background: var(--bg-elevated);
-  color: inherit;
-  font-size: 0.85rem;
-  text-decoration: none;
+  font-size: 1rem;
   cursor: pointer;
 }
-#ask-aside-box #ask-aside-send {
-  background: #2563eb;
-  border-color: #2563eb;
-  color: #fff;
+#aside-strip .aside-quote {
+  margin: 0;
+  max-height: 4.5em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+  opacity: 0.85;
 }
-#ask-aside-box #ask-aside-send[aria-disabled="true"] {
-  opacity: 0.5;
-  cursor: not-allowed;
+/* A quick reply answers this chat, not the side question. */
+.aside-mode #quick-replies {
+  display: none;
+}
+/* The busy colour and the context ring are about this chat's agent. */
+.aside-mode #btn-send.agent-busy {
+  background: #2563eb;
+}
+.aside-mode #btn-send.ctx-only {
+  box-shadow: none;
 }
 
 /* --- MCP Apps: a tool's page inside an agent bubble (mcp-app.js) --- */

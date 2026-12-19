@@ -3788,6 +3788,10 @@ function handleSend() {
     if (stagedFiles[i].ref) fileRefs.push(stagedFiles[i].ref);
   }
   if (!text && fileRefs.length === 0) return;
+  if (asideMode) {
+    sendAside(text, fileRefs);
+    return;
+  }
   acHide(); // a list left open would sit over the empty box after the send
 
   // Emptied before the message is submitted, not after: the pipeline draws the
@@ -3855,6 +3859,7 @@ function scheduleDraftSave() {
 function saveDraftNow() {
   clearTimeout(draftSaveTimer);
   draftSaveTimer = null;
+  if (asideMode) return; // the box holds a side question; the saved draft is this chat's
   try {
     if (chatInput.value) {
       localStorage.setItem(draftKey, JSON.stringify({ text: chatInput.value, t: Date.now() }));
@@ -5467,6 +5472,14 @@ function setupSpeechRecognition() {
       return;
     }
 
+    // In aside mode the words are part of the side question. They wait in the
+    // box: only a tap on Ask aside may open the new tab.
+    if (asideMode) {
+      addSpokenToAside(text);
+      setTimeout(function () { if (voiceMode) startListening(); }, 300);
+      return;
+    }
+
     submitUserMessage(text, 'voice');
   };
 
@@ -6660,8 +6673,18 @@ function ensureDraftReplyBtn() {
   return draftReplyBtn;
 }
 
-// Show the button under where the selection ends, kept inside the screen.
-// Below, not above: phones put their own copy/paste menu above a selection.
+// Phones show their own Copy menu next to a selection: above it, or below when
+// there is no room above. A page can neither see that menu nor move it, so its
+// side is guessed from the room above the selection. On an iPhone it was seen
+// below with 84px of room; the exact cut-off is not known.
+var NATIVE_MENU_ROOM = 100;
+
+function hasNativeSelectionMenu() {
+  return isMobile || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+}
+
+// Show the button under where the selection ends, kept inside the screen. On a
+// phone it goes on the opposite side of the selection from the native menu.
 function updateDraftReplyBtn() {
   var sel = window.getSelection();
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !chatInput || chatInput.disabled) {
@@ -6675,9 +6698,13 @@ function updateDraftReplyBtn() {
     return;
   }
   var rects = range.getClientRects();
+  var first = null;
   var last = null;
-  for (var i = rects.length - 1; i >= 0; i--) {
-    if (rects[i].width > 0 || rects[i].height > 0) { last = rects[i]; break; }
+  for (var i = 0; i < rects.length; i++) {
+    if (rects[i].width > 0 || rects[i].height > 0) {
+      if (!first) first = rects[i];
+      last = rects[i];
+    }
   }
   if (!last) { hideDraftReplyBtn(); return; }
   var btn = ensureDraftReplyBtn();
@@ -6685,16 +6712,29 @@ function updateDraftReplyBtn() {
   btn.hidden = false;
   // Ask aside, when offered, sits to the right of Draft reply on the same row;
   // the pair is placed (and kept on screen) as one.
-  var aside = askAsideEnabled ? ensureAskAsideBtn() : null;
+  // Not while a message is on its way: the text box is locked until it lands.
+  var aside = askAsideEnabled && !chatInput.readOnly ? ensureAskAsideBtn() : null;
   if (aside) aside.hidden = false;
+  else if (askAsideBtn) askAsideBtn.hidden = true;
   var gap = 8;
   var w = btn.offsetWidth;
   var total = aside ? w + gap + aside.offsetWidth : w;
   var h = btn.offsetHeight;
   var margin = 8;
-  var left = Math.min(Math.max(margin, last.right - total / 2), window.innerWidth - total - margin);
+  var lowest = window.innerHeight - h - margin;
   var top = last.bottom + 8;
-  if (top + h > window.innerHeight - margin) top = Math.max(margin, last.top - h - 8);
+  var anchor = last;
+  if (hasNativeSelectionMenu()) {
+    if (first.top < NATIVE_MENU_ROOM) {
+      top = Math.max(margin, first.top - h - 8);
+      anchor = first;
+    } else {
+      top = Math.min(top, lowest);
+    }
+  } else if (top > lowest) {
+    top = Math.max(margin, last.top - h - 8);
+  }
+  var left = Math.min(Math.max(margin, anchor.right - total / 2), window.innerWidth - total - margin);
   btn.style.left = left + 'px';
   btn.style.top = top + 'px';
   if (aside) {
@@ -6719,12 +6759,14 @@ document.addEventListener('scroll', scheduleDraftReplyUpdate, true);
 // --- Ask aside from a selection ---
 // Inside swe-swe (fork_session + parent_url + features=aside on our src), a second button sits
 // next to "Draft reply". It asks a side question about the selection in a NEW
-// session, without derailing this one: a small box shows the quote and takes
-// the question; Send is a plain link, opened in a new tab, to swe-swe's launch
-// page /api/session/<fork_session>/aside#text=<first message>. The launch page
+// session, without derailing this one. The main text box goes into aside mode:
+// a strip above it shows the quote, and files, paste and mic work as always.
+// What was half typed for this chat is put away, and comes back on send or X.
+// Send then opens swe-swe's launch page in a new tab:
+// /api/session/<fork_session>/aside#text=<first message>. The launch page
 // (same origin as swe-swe, so no CORS) starts the session with that message
-// already sent. A link keeps the new tab from being popup-blocked, and the
-// #fragment keeps the question out of server logs.
+// already sent. Opening it straight from the tap keeps it from being
+// popup-blocked, and the #fragment keeps the question out of server logs.
 //
 // Only a swe-swe that lists "aside" in features= has that launch page. Every
 // swe-swe since 2026-07 passes fork_session + parent_url, so those alone
@@ -6734,15 +6776,26 @@ var sweSweFeatures = (new URLSearchParams(window.location.search).get('features'
   .split(',').map(function (f) { return f.trim(); }).filter(Boolean);
 var askAsideEnabled = !!(forkSession && parentBaseUrl && sweSweFeatures.indexOf('aside') !== -1);
 var askAsideBtn = null;
-var askAsideBox = null;   // the open box, or null
-var askAsideQuote = '';   // the quoted selection, "> "-prefixed
+// While the text box is in aside mode: { quote, strip, text, files, placeholder }
+// where text and files are this chat's put-away draft. Otherwise null.
+var asideMode = null;
 var askAsideLogPath = ''; // this chat's log file, relative to the workspace
 
 // The side session's first message. The log path lets the side agent read the
-// original conversation if the quote is not enough.
-function buildAsideMessage(quote, question, logPath) {
+// original conversation if the quote is not enough. Files are already on the
+// server's disk, so their paths are enough, listed the way the agent sees them
+// on any other message.
+function buildAsideMessage(quote, question, logPath, files) {
   var chat = logPath ? '[another chat](' + logPath + ')' : 'another chat';
-  return 'Side question about ' + chat + ':\n\n' + quote + '\n\n' + String(question || '').trim();
+  var parts = ['Side question about ' + chat + ':', quote];
+  question = String(question || '').trim();
+  if (question) parts.push(question);
+  if (files && files.length > 0) {
+    parts.push('Attached files:\n' + files.map(function (f) {
+      return '  ' + f.path + ' (' + (f.type || 'application/octet-stream') + ', ' + formatUploadSize(f.size) + ')';
+    }).join('\n'));
+  }
+  return parts.join('\n\n');
 }
 
 function asideLaunchUrl(text) {
@@ -6767,97 +6820,111 @@ function ensureAskAsideBtn() {
     var quote = quoteMarkdown(selectionToMarkdown(range, bubble));
     var sel = window.getSelection();
     if (sel) sel.removeAllRanges();
-    if (quote) openAskAsideBox(quote);
+    if (quote) enterAsideMode(quote);
   });
   document.body.appendChild(askAsideBtn);
   return askAsideBtn;
 }
 
-function askAsideSendLink() {
-  return askAsideBox && askAsideBox.querySelector('#ask-aside-send');
-}
-
-// Keep Send's href current, so a click is a plain link click (no async work
-// between the click and the new tab, which is what gets popups blocked).
-function updateAskAsideSend() {
-  var send = askAsideSendLink();
-  if (!send) return;
-  var q = askAsideBox.querySelector('#ask-aside-question').value;
-  if (!q.trim()) {
-    send.removeAttribute('href');
-    send.setAttribute('aria-disabled', 'true');
+function enterAsideMode(quote) {
+  if (asideMode) {
+    // Already asking aside: only the quote changes.
+    asideMode.quote = quote;
+    asideMode.strip.querySelector('.aside-quote').textContent = quote;
+    chatInput.focus();
     return;
   }
-  send.href = asideLaunchUrl(buildAsideMessage(askAsideQuote, q, askAsideLogPath));
-  send.removeAttribute('aria-disabled');
-}
+  if (chatInput.readOnly) return;
+  saveDraftNow(); // while the box still holds this chat's draft
+  acHide();
+  pastePill = null;
 
-function closeAskAsideBox() {
-  if (!askAsideBox) return;
-  askAsideBox.remove();
-  askAsideBox = null;
-}
+  var strip = document.createElement('div');
+  strip.id = 'aside-strip';
+  strip.innerHTML =
+    '<div class="aside-head"><span><b>Asking aside</b> <span class="aside-hint">opens a new chat</span></span>' +
+    '<button type="button" aria-label="Cancel asking aside" title="Cancel">&#x2715;</button></div>' +
+    '<pre class="aside-quote"></pre>';
+  strip.querySelector('.aside-quote').textContent = quote;
+  strip.querySelector('button').addEventListener('click', cancelAside);
+  var bar = document.getElementById('input-bar');
+  bar.parentNode.insertBefore(strip, bar);
 
-function openAskAsideBox(quote) {
-  closeAskAsideBox();
-  askAsideQuote = quote;
+  asideMode = { quote: quote, strip: strip, text: chatInput.value, files: stagedFiles, placeholder: chatInput.placeholder };
+  chatEl.classList.add('aside-mode');
+  stagedFiles = [];
+  chatInput.value = '';
+  chatInput.placeholder = 'Your side question';
+  sendBtn.textContent = 'Ask aside';
+  autoGrow();
+  renderStaging();
+  updateSendButton();
+  chatInput.focus();
+
+  // Fetched now, not at Send: opening the tab must not wait for anything.
   askAsideLogPath = '';
-  var box = document.createElement('div');
-  box.id = 'ask-aside-box';
-  box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-label', 'Ask aside');
-  box.innerHTML =
-    '<div class="ask-aside-title">Ask aside <span class="ask-aside-hint">opens a new session; this chat is not interrupted</span></div>' +
-    '<pre class="ask-aside-quote"></pre>' +
-    '<textarea id="ask-aside-question" rows="3" placeholder="Your question"></textarea>' +
-    '<div class="ask-aside-actions">' +
-    '<button type="button" id="ask-aside-cancel">Cancel</button>' +
-    '<a id="ask-aside-send" target="_blank" rel="noopener" role="button">Send</a>' +
-    '</div>';
-  box.querySelector('.ask-aside-quote').textContent = quote;
-  var q = box.querySelector('#ask-aside-question');
-  var send = box.querySelector('#ask-aside-send');
-  q.addEventListener('input', updateAskAsideSend);
-  q.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      if (send.getAttribute('aria-disabled') !== 'true') send.click();
-    }
-  });
-  box.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      closeAskAsideBox();
-      chatInput.focus();
-    }
-  });
-  box.querySelector('#ask-aside-cancel').addEventListener('click', function () {
-    closeAskAsideBox();
-    chatInput.focus();
-  });
-  send.addEventListener('click', function (e) {
-    if (send.getAttribute('aria-disabled') === 'true') {
-      e.preventDefault();
-      return;
-    }
-    // Let the link open its tab, then get out of the way.
-    setTimeout(closeAskAsideBox, 0);
-  });
-  document.body.appendChild(box);
-  askAsideBox = box;
-  updateAskAsideSend();
-  q.focus();
-  // Fetched now, not at Send: Send must stay a synchronous link click.
   fetch('api/chatlog-path')
     .then(function (r) { return r.json(); })
     .catch(function () { return null; })
-    .then(function (d) {
-      if (askAsideBox !== box) return;
-      askAsideLogPath = d && d.path ? d.path : '';
-      updateAskAsideSend();
-    });
+    .then(function (d) { askAsideLogPath = d && d.path ? d.path : ''; });
 }
+
+// Back to this chat: its put-away draft and files return to the box. The side
+// question's own files must be dealt with by the caller first.
+function leaveAsideMode() {
+  var was = asideMode;
+  if (!was) return;
+  asideMode = null;
+  was.strip.remove();
+  chatEl.classList.remove('aside-mode');
+  acHide();
+  pastePill = null;
+  stagedFiles = was.files;
+  chatInput.value = was.text;
+  chatInput.placeholder = was.placeholder;
+  sendBtn.textContent = 'Send';
+  autoGrow();
+  renderStaging();
+  updateSendButton();
+}
+
+function cancelAside() {
+  stagedFiles.slice().forEach(removeStagedEntry); // also stops running uploads
+  leaveAsideMode();
+  chatInput.focus();
+}
+
+// Must run straight from the tap or key press, with nothing async before the
+// click on the link: that is what keeps the new tab from being blocked.
+function sendAside(text, files) {
+  if (hasUploadsPending()) return; // its path is not known yet
+  var a = document.createElement('a');
+  a.href = asideLaunchUrl(buildAsideMessage(asideMode.quote, text, askAsideLogPath, files));
+  a.target = '_blank';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  stagedFiles.forEach(function (sf) {
+    if (sf.previewUrl) URL.revokeObjectURL(sf.previewUrl);
+  });
+  leaveAsideMode();
+}
+
+function addSpokenToAside(text) {
+  var v = chatInput.value;
+  chatInput.value = v + (v && !/\s$/.test(v) ? ' ' : '') + text;
+  autoGrow();
+  updateSendButton();
+}
+
+// Escape leaves aside mode, unless something smaller took the key first
+// (a chip menu, the suggestions, a paste offer, the rename box).
+chatInput.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape' || e.defaultPrevented || !asideMode || chipMenu) return;
+  e.preventDefault();
+  cancelAside();
+});
 
 // --- Startup ---
 // If AGENT_CHAT_DEFER_STARTUP is set, skip automatic connect/playback

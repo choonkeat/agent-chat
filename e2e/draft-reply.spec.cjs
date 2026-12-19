@@ -246,4 +246,46 @@ test.describe('Draft reply', () => {
     await page.evaluate(() => window.getSelection().removeAllRanges());
     await expect(page.locator('#draft-reply-btn')).toBeHidden();
   });
+
+  // Phones show their own Copy menu above a selection, or below it when there
+  // is no room above. Ours goes on the opposite side.
+  for (const touch of [true, false]) {
+    test(`${touch ? 'touch' : 'desktop'}: button side for a selection at the top, middle and bottom`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 700 });
+      await page.addInitScript((touch) => {
+        const real = window.matchMedia.bind(window);
+        window.matchMedia = (q) => q === '(pointer: coarse)' ? { matches: touch } : real(q);
+      }, touch);
+      await gotoRetry(page, server.url);
+      await expect(page.locator('#chat-input')).toBeEnabled({ timeout: 5000 });
+      await page.evaluate((a) => window.addAgentMessage(a, null, null, Date.now()), 'pick this line');
+      const sideAt = async (top) => {
+        // Pin the bubble so the selection sits exactly where the case needs it.
+        await page.evaluate((top) => {
+          const b = [...document.querySelectorAll('.bubble')].find(x => x.textContent.includes('pick this'));
+          Object.assign(b.style, { position: 'fixed', left: '20px', top: top + 'px', zIndex: 5 });
+          window.getSelection().removeAllRanges();
+        }, top);
+        await selectInBubble(page, 'pick this', 'pick', 'line');
+        // Placement runs in the next frame; until then the button is still
+        // where the previous selection put it.
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        await expect(page.locator('#draft-reply-btn')).toBeVisible();
+        return page.evaluate(() => {
+          const s = window.getSelection().getRangeAt(0).getBoundingClientRect();
+          const b = document.getElementById('draft-reply-btn').getBoundingClientRect();
+          if (b.top < 0 || b.bottom > innerHeight) return 'off screen';
+          if (b.bottom <= s.top) return 'above';
+          if (b.top >= s.bottom) return 'below';
+          return 'over';
+        });
+      };
+      expect(await sideAt(60)).toBe(touch ? 'above' : 'below');
+      expect(await sideAt(300)).toBe('below');
+      expect(await sideAt(590)).toBe('below');
+      // Too low for a button under it: desktop flips up; touch must not join
+      // the native menu up there, so it holds the bottom edge.
+      expect(await sideAt(655)).toBe(touch ? 'over' : 'above');
+    });
+  }
 });
