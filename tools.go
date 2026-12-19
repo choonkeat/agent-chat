@@ -697,6 +697,11 @@ func registerTools(server *mcp.Server, bus *EventBus) {
 		if err := ensureHTTPServer(); err != nil {
 			return nil, nil, fmt.Errorf("failed to start chat server: %w", err)
 		}
+		if port := uiPort(); port != 0 {
+			if err := ensureSecretSocket(port); err != nil {
+				return nil, nil, fmt.Errorf("the user was not asked: with-secret could not fetch the secret afterwards, because no socket file works on this machine: %w", err)
+			}
+		}
 		stopKeepalive := keepaliveForRequest(ctx, req, "waiting for the user to enter a secret")
 		defer stopKeepalive()
 		if err := bus.WaitForSubscriber(ctx); err != nil {
