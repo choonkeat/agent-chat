@@ -219,10 +219,9 @@ test.describe('Ask aside', () => {
     expect(href.startsWith(PARENT + '/api/session/parent-1/aside#text=')).toBe(true);
     const msg = messageOf(href);
     const lines = msg.split('\n');
-    expect(lines[0]).toBe('Side question about another conversation.');
-    expect(lines[1]).toMatch(/^Original chat log: agent-chats\/\S+\.md \(read it if you need more context\)$/);
-    expect(lines.slice(2).join('\n')).toBe(
-      'Quote:\n> - **Retry** the request with `backoff`\n> - Show an error\nQuestion: Why backoff and not a fixed delay?');
+    expect(lines[0]).toMatch(/^Side question about \[another chat\]\(agent-chats\/[^\s)]+\.md\):$/);
+    expect(lines.slice(1).join('\n')).toBe(
+      '\n> - **Retry** the request with `backoff`\n> - Show an error\n\nWhy backoff and not a fixed delay?');
     await shot(page, testInfo, '2-ask-aside-box');
 
     const [tab] = await Promise.all([
@@ -255,7 +254,7 @@ test.describe('Ask aside', () => {
       page.locator('#ask-aside-question').press('Control+Enter'),
     ]);
     await tab.waitForLoadState();
-    expect(messageOf(tab.url())).toContain('Question: quick one');
+    expect(messageOf(tab.url())).toMatch(/\n\nquick one$/);
     await expect(page.locator('#ask-aside-box')).toBeHidden();
   });
 });

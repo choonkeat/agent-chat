@@ -132,11 +132,6 @@ func renderChatBubble(e Event, st *renderState, imageMap map[string]string) stri
 		if e.Timestamp > 0 {
 			st.lastTs = e.Timestamp
 		}
-	case "card":
-		if e.Card == nil {
-			return ""
-		}
-		b.WriteString(cardChatLogBlock(e.Card))
 	case "mcpAppCall":
 		// The user's click in a tool page, so it counts as the user's turn.
 		if e.AppCall == nil {
