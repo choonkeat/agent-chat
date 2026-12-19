@@ -270,22 +270,28 @@ test.describe('Draft reply', () => {
         // Placement runs in the next frame; until then the button is still
         // where the previous selection put it.
         await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-        await expect(page.locator('#draft-reply-btn')).toBeVisible();
         return page.evaluate(() => {
+          if (document.getElementById('draft-reply-btn').hidden) return 'hidden';
           const s = window.getSelection().getRangeAt(0).getBoundingClientRect();
           const b = document.getElementById('draft-reply-btn').getBoundingClientRect();
           if (b.top < 0 || b.bottom > innerHeight) return 'off screen';
-          if (b.bottom <= s.top) return 'above';
-          if (b.top >= s.bottom) return 'below';
+          // 14px: the drag handles at both ends of a phone selection.
+          const clear = matchMedia('(pointer: coarse)').matches ? 14 : 0;
+          if (b.bottom + clear <= s.top) return 'above';
+          if (b.top - clear >= s.bottom) return 'below';
           return 'over';
         });
       };
+      // No room above for ours either: never on top of the selected text.
+      expect(await sideAt(10)).toBe(touch ? 'hidden' : 'below');
       expect(await sideAt(60)).toBe(touch ? 'above' : 'below');
+      expect(await sideAt(190)).toBe(touch ? 'above' : 'below');
+      expect(await sideAt(230)).toBe('below');
       expect(await sideAt(300)).toBe('below');
       expect(await sideAt(590)).toBe('below');
       // Too low for a button under it: desktop flips up; touch must not join
-      // the native menu up there, so it holds the bottom edge.
-      expect(await sideAt(655)).toBe(touch ? 'over' : 'above');
+      // the native menu up there, so it stays away.
+      expect(await sideAt(655)).toBe(touch ? 'hidden' : 'above');
     });
   }
 });
