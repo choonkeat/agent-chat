@@ -925,20 +925,23 @@ func agentWaitingJSON(bus *EventBus) ([]byte, error) {
 
 func registerOrchestratorTools(server *mcp.Server, bus *EventBus) {
 	type PushMessageParams struct {
-		Text string `json:"text" jsonschema:"Message text to inject into the chat"`
+		Text  string       `json:"text" jsonschema:"Message text to inject into the chat"`
+		Files []PushedFile `json:"files,omitempty" jsonschema:"Files to attach, already uploaded to an agent-chat on this machine"`
 	}
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "send_chat_message",
 		Description: "Send a message into the agent's chat queue, as if a user sent it from the browser.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, params *PushMessageParams) (*mcp.CallToolResult, any, error) {
-		if params.Text == "" {
+		if params.Text == "" && len(params.Files) == 0 {
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: "error: text is required"}},
 				IsError: true,
 			}, nil, nil
 		}
 		text, files := adoptAsideFiles(params.Text)
+		text, pushed := adoptPushedFiles(text, params.Files)
+		files = append(files, pushed...)
 		bus.ReceiveUserMessage(text, files, "")
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{&mcp.TextContent{Text: "message pushed"}},

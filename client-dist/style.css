@@ -1983,6 +1983,30 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   box-shadow: none;
 }
 
+/* --- Starter mode: only the text box, on a host page (app.js) --- */
+.starter-mode body {
+  padding: 0 1rem;
+  overflow: hidden;
+}
+.starter-mode #chat-header,
+.starter-mode #messages {
+  display: none;
+}
+.starter-mode #chat {
+  justify-content: flex-start;
+}
+.starter-mode #btn-send.agent-busy {
+  background: #2563eb;
+}
+.starter-mode #btn-send.ctx-only {
+  box-shadow: none;
+}
+#starter-note {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
 /* --- MCP Apps: a tool's page inside an agent bubble (mcp-app.js) --- */
 /* Wide enough for a real page, but leaving room on the right for the "⋯"
    button, which sits 32px outside every agent bubble. */

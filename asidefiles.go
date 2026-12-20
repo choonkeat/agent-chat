@@ -76,6 +76,33 @@ func adoptAsideFiles(text string) (string, []FileRef) {
 	return text, files
 }
 
+// PushedFile is a file a host app attaches to send_chat_message. It names an
+// upload already on this machine's disk, e.g. one made in starter mode.
+type PushedFile struct {
+	Path string `json:"path" jsonschema:"Absolute path of a file uploaded to an agent-chat on this machine"`
+	Type string `json:"type,omitempty" jsonschema:"MIME type"`
+}
+
+// adoptPushedFiles turns pushed files into real attachments. One that cannot be
+// taken over is listed in the text instead, so nothing is lost silently.
+func adoptPushedFiles(text string, pushed []PushedFile) (string, []FileRef) {
+	var files []FileRef
+	var kept []string
+	for _, p := range pushed {
+		ref, err := adoptUpload(p.Path, p.Type)
+		if err != nil {
+			log.Printf("send_chat_message: %s not attached: %v", p.Path, err)
+			kept = append(kept, "  "+p.Path)
+			continue
+		}
+		files = append(files, ref)
+	}
+	if len(kept) > 0 {
+		text += asideFilesHeading + strings.Join(kept, "\n")
+	}
+	return text, files
+}
+
 // adoptUpload gives this server its own copy of a file uploaded to another chat
 // on this machine. The path came in a message, so only an upload is accepted: a
 // regular file (not a link) with an upload's name, directly inside an upload
