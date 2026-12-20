@@ -1985,7 +1985,7 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
 
 /* --- Starter mode: only the text box, on a host page (app.js) --- */
 .starter-mode body {
-  padding: 0;
+  padding: 0 1rem;
   overflow: hidden;
 }
 .starter-mode #chat-header,
