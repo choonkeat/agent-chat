@@ -21,6 +21,7 @@
 //     session (seeded allow file), and Settings can forget it.
 const { test, expect, chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -141,7 +142,7 @@ test.describe('MCP Apps page in chat', () => {
   });
 
   test.afterEach(async () => {
-    if (context) await context.close().catch(() => {});
+    await closeContext(context);
     if (server) server.proc.kill();
   });
 
@@ -272,7 +273,7 @@ test.describe('MCP Apps page buttons run tools (step 2)', () => {
 
   test.afterEach(async () => {
     if (wrapper) wrapper.stop();
-    if (context) await context.close().catch(() => {});
+    await closeContext(context);
     if (server) server.proc.kill();
   });
 

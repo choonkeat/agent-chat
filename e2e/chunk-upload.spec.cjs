@@ -6,6 +6,7 @@
 const { test, expect } = require('@playwright/test');
 const { chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
@@ -88,7 +89,7 @@ test.describe('Uploads in pieces', () => {
     await expect(page.locator('#chat-input')).toBeEnabled({ timeout: 5000 });
   });
   test.afterEach(async () => {
-    await context?.close().catch(() => {});
+    await closeContext(context);
     server?.proc.kill('SIGTERM');
     if (server) fs.rmSync(server.dir, { recursive: true, force: true });
   });

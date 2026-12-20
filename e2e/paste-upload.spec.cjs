@@ -14,6 +14,7 @@
 const { test, expect } = require('@playwright/test');
 const { chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -266,7 +267,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pastePng(page, '');
       expect(prevented).toBe(true); // default text paste suppressed
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(1, { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('image accompanied by real text pastes as text, does not stage a file', async () => {
@@ -276,7 +277,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pastePng(page, 'hello from a rich-text copy');
       expect(prevented).toBe(false); // let the browser insert the text
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('whitespace-only text still counts as no text (screenshot case)', async () => {
@@ -286,7 +287,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pastePng(page, '   \n\t ');
       expect(prevented).toBe(true);
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(1, { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   // PASTE_AS_FILE_MIN_LINES in client-dist/app.js is 30.
@@ -299,7 +300,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(1, { timeout: 3000 });
       await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-30-lines.txt');
       await expect(textarea).toHaveValue(''); // composer left clean
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('29-line text paste stays inline, no attachment', async () => {
@@ -309,7 +310,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pasteText(page, lines(29));
       expect(prevented).toBe(false); // browser inserts it as usual
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('empty paste stages a failed chip instead of doing nothing', async () => {
@@ -324,7 +325,7 @@ test.describe('Paste to upload', () => {
       await expect(chip).toHaveClass(/upload-failed/); // reuses the red style
       await expect(page.locator('#file-staging .file-name')).toHaveText('clipboard-empty');
       await expect(page.locator('#btn-send')).toBeEnabled(); // never blocks sending
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('empty paste carrying a file URL names the chip after the real file', async () => {
@@ -335,7 +336,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#file-staging .file-name'))
         .toHaveText('Scan Jul 31.pdf', { timeout: 3000 });
       await expect(page.locator('#file-staging .file-icon')).toHaveText('PDF');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('empty paste advertising only a MIME type names the chip by extension', async () => {
@@ -345,7 +346,7 @@ test.describe('Paste to upload', () => {
       await pasteNothing(page, [['application/pdf', '']]);
       await expect(page.locator('#file-staging .file-name'))
         .toHaveText('clipboard-empty.pdf', { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('removing the failed paste chip clears the staging area', async () => {
@@ -358,7 +359,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#chip-menu .chip-menu-item')).toHaveText(['Delete']); // nothing to view
       await confirmDelete(page);
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('text pasted with focus outside the composer still lands in it', async () => {
@@ -368,7 +369,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pasteWhileUnfocused(page, [['text/plain', 'from a bubble']], false);
       expect(prevented).toBe(true); // nothing else would have inserted it
       await expect(textarea).toHaveValue('from a bubble', { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('image pasted with focus outside the composer is still staged', async () => {
@@ -378,7 +379,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pasteWhileUnfocused(page, [], true);
       expect(prevented).toBe(true);
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(1, { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a paste into another text field is left alone', async () => {
@@ -390,7 +391,7 @@ test.describe('Paste to upload', () => {
       expect(prevented).toBe(false);
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
       await expect(textarea).toHaveValue('');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a zero-byte paste is shown as failed, not uploaded', async () => {
@@ -403,7 +404,7 @@ test.describe('Paste to upload', () => {
       await expect(chip).toHaveCount(1, { timeout: 3000 });
       await expect(chip).toHaveClass(/paste-failed/);
       await expect(page.locator('#file-staging .file-name')).toHaveText('photo.heic (empty)');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a dropped file is staged even when the OS attaches its path as text', async () => {
@@ -418,7 +419,7 @@ test.describe('Paste to upload', () => {
       expect(prevented).toBe(true);
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(1, { timeout: 3000 });
       await expect(textarea).toHaveValue(''); // the path is not typed into the composer
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a dropped folder (zero bytes) is shown as failed, not uploaded', async () => {
@@ -430,7 +431,7 @@ test.describe('Paste to upload', () => {
       await expect(chip).toHaveCount(1, { timeout: 3000 });
       await expect(chip).toHaveClass(/paste-failed/);
       await expect(page.locator('#file-staging .file-name')).toHaveText('my-folder (empty)');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('dropped text lands in the composer instead of doing nothing', async () => {
@@ -440,7 +441,7 @@ test.describe('Paste to upload', () => {
       const prevented = await dropOnPage(page, [], [['text/plain', 'dragged words']]);
       expect(prevented).toBe(true);
       await expect(textarea).toHaveValue('dragged words', { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a drop carrying nothing readable shows the failed chip', async () => {
@@ -450,7 +451,7 @@ test.describe('Paste to upload', () => {
       await dropOnPage(page, [], []);
       await expect(page.locator('#file-staging .file-name'))
         .toHaveText('clipboard-empty', { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a long dropped text becomes a .txt attachment, same as paste', async () => {
@@ -461,7 +462,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#file-staging .file-name'))
         .toHaveText('pasted-30-lines.txt', { timeout: 3000 });
       await expect(textarea).toHaveValue('');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   // P3 — the clipboard offers the same content in several flavours and some
@@ -477,7 +478,7 @@ test.describe('Paste to upload', () => {
       expect(prevented).toBe(true); // ours to insert: the browser would paste nothing
       await expect(textarea).toHaveValue('first line\nsecond & last\n', { timeout: 3000 });
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a paste carrying only a web URL inserts the URL', async () => {
@@ -486,7 +487,7 @@ test.describe('Paste to upload', () => {
       const textarea = await ready(page, server.url);
       await pasteNothing(page, [['text/uri-list', '# comment\nhttps://example.com/a?b=1']]);
       await expect(textarea).toHaveValue('https://example.com/a?b=1', { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a paste carrying only text/rtf recovers its words', async () => {
@@ -497,7 +498,7 @@ test.describe('Paste to upload', () => {
         + '\\f0\\fs24 hello\\tab there\\par bye\\par}';
       await pasteNothing(page, [['text/rtf', rtf]]);
       await expect(textarea).toHaveValue('hello\tthere\nbye\n', { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('text/plain wins when it has content of its own', async () => {
@@ -510,7 +511,7 @@ test.describe('Paste to upload', () => {
       ]);
       expect(prevented).toBe(false); // unchanged: the browser inserts it as usual
       await expect(textarea).toHaveValue('');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   // P9 — copying blank Excel cells gives "\t\t\r\n", which used to insert
@@ -524,7 +525,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#file-staging .file-name'))
         .toHaveText('clipboard-empty', { timeout: 3000 });
       await expect(textarea).toHaveValue('');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('whitespace text/plain does not block a real text/html reading', async () => {
@@ -537,7 +538,7 @@ test.describe('Paste to upload', () => {
       ]);
       await expect(textarea).toHaveValue('Q341\n', { timeout: 3000 });
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a whitespace-only drop shows the failed chip too', async () => {
@@ -548,7 +549,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#file-staging .file-name'))
         .toHaveText('clipboard-empty', { timeout: 3000 });
       await expect(textarea).toHaveValue('');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('trailing newline does not push a 29-line paste over the threshold', async () => {
@@ -558,7 +559,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pasteText(page, lines(29) + '\n');
       expect(prevented).toBe(false);
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
   // The 30-line rule judges what the composer would hold, not one paste alone:
   // "copy, paste, copy, paste" of 20 lines each used to leave 40 lines inline.
@@ -571,7 +572,7 @@ test.describe('Paste to upload', () => {
       expect(prevented).toBe(true);
       await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-20-lines.txt', { timeout: 3000 });
       await expect(textarea).toHaveValue(lines(20)); // the first paste is untouched
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a one-line paste into a long typed message stays inline', async () => {
@@ -582,7 +583,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pasteText(page, 'one more word');
       expect(prevented).toBe(false);
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   // Excel, Word and Slack put an image snapshot beside the text; that used to
@@ -596,7 +597,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#file-staging .file-chip')).toHaveCount(1, { timeout: 3000 });
       await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-30-lines.txt');
       await expect(textarea).toHaveValue('');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   // PASTE_AS_FILE_MIN_CHARS in client-dist/app.js is 8000.
@@ -607,7 +608,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pasteText(page, 'x'.repeat(8000));
       expect(prevented).toBe(true);
       await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-1-lines.txt', { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a 30-line paste with bare \\r line endings counts as 30 lines', async () => {
@@ -617,7 +618,7 @@ test.describe('Paste to upload', () => {
       const prevented = await pasteText(page, lines(30).split('\n').join('\r'));
       expect(prevented).toBe(true);
       await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-30-lines.txt', { timeout: 3000 });
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
   // --- "Paste as attachment instead" pill (PASTE_PILL_MIN_LINES is 5) ---
 
@@ -634,7 +635,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-22-lines.txt', { timeout: 3000 });
       await expect(textarea).toHaveValue('see below:'); // the line break before it goes too
       await expect(pill).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('"Quote it" marks every pasted line as a quote, in place', async () => {
@@ -663,7 +664,7 @@ test.describe('Paste to upload', () => {
       await expect(textarea).toHaveValue('see below:');
       await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-5-lines.txt', { timeout: 3000 });
       await expect(unquote).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('Ctrl+Z after "Quote it" puts the plain text back', async () => {
@@ -675,7 +676,7 @@ test.describe('Paste to upload', () => {
       await expect(textarea).toHaveValue('> one line');
       await textarea.press('ControlOrMeta+z');
       await expect(textarea).toHaveValue('one line');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('typing after "Quote it" retires "Unquote"', async () => {
@@ -688,7 +689,7 @@ test.describe('Paste to upload', () => {
       await textarea.press('Shift+Enter');
       await expect(page.locator('#unquote-pill')).toHaveCount(0);
       await expect(textarea).toHaveValue('> one line\n');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a one-line paste into an empty box offers "Quote it" only', async () => {
@@ -701,7 +702,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#paste-pill')).toHaveCount(0);
       await quote.click();
       await expect(textarea).toHaveValue('> one line');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a paste that carries on a typed line does not offer "Quote it"', async () => {
@@ -716,7 +717,7 @@ test.describe('Paste to upload', () => {
       await pasteTextInserted(page, lines(6));
       await expect(page.locator('#paste-pill')).toHaveCount(1, { timeout: 3000 });
       await expect(page.locator('#quote-pill')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a 4-line paste does not offer "Paste as attachment instead"', async () => {
@@ -726,7 +727,7 @@ test.describe('Paste to upload', () => {
       await pasteTextInserted(page, lines(4));
       await page.waitForTimeout(300);
       await expect(page.locator('#paste-pill')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('editing the pasted text retires the pill', async () => {
@@ -737,7 +738,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#paste-pill')).toHaveCount(1, { timeout: 3000 });
       await textarea.press('Backspace'); // eats the last character of "line 6"
       await expect(page.locator('#paste-pill')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('typing on after a paste dismisses both offers', async () => {
@@ -752,7 +753,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#paste-pill')).toHaveCount(0);
       await expect(page.locator('#quote-pill')).toHaveCount(0);
       await expect(textarea).toHaveValue(lines(6) + '\nmy comment');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('Esc dismisses the offers and leaves the text alone', async () => {
@@ -765,7 +766,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#paste-pill')).toHaveCount(0);
       await expect(page.locator('#quote-pill')).toHaveCount(0);
       await expect(textarea).toHaveValue(lines(6));
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   // --- Chip menu ---
@@ -788,7 +789,7 @@ test.describe('Paste to upload', () => {
       await page.locator('#paste-pill').click();
       await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-30-lines.txt', { timeout: 3000 });
       await expect(textarea).toHaveValue('');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('moving text into chat puts it on its own lines at the caret', async () => {
@@ -802,7 +803,7 @@ test.describe('Paste to upload', () => {
       await page.locator('#file-staging .file-chip').click();
       await page.locator('#chip-menu .chip-menu-move').click();
       await expect(textarea).toHaveValue('before\n' + lines(30) + '\n after');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('an image chip offers View, Rename and Delete only; Escape closes the menu', async () => {
@@ -820,7 +821,7 @@ test.describe('Paste to upload', () => {
       await chip.click();
       await confirmDelete(page);
       await expect(chip).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('View opens the staged file in a new tab', async () => {
@@ -834,7 +835,7 @@ test.describe('Paste to upload', () => {
         page.locator('#chip-menu .chip-menu-view').click(),
       ]);
       await expect(popup.locator('body')).toContainText('line 30');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
   test('moving 8000+ characters into chat takes a second tap', async () => {
     const { context, page } = await openPage();
@@ -852,7 +853,7 @@ test.describe('Paste to upload', () => {
       await move.click();
       await expect(chip).toHaveCount(0);
       await expect(textarea).toHaveValue('x'.repeat(8000));
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('closing the menu forgets a half-done big move', async () => {
@@ -867,7 +868,7 @@ test.describe('Paste to upload', () => {
       await page.keyboard.press('Escape');
       await chip.click();
       await expect(page.locator('#chip-menu .chip-menu-move')).toHaveText('Move into chat');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('the chip menu opens from the keyboard and closes on an outside click', async () => {
@@ -883,7 +884,7 @@ test.describe('Paste to upload', () => {
       await page.locator('#messages').click({ position: { x: 5, y: 5 } });
       await expect(page.locator('#chip-menu')).toHaveCount(0);
       await expect(chip).toHaveCount(1); // closing is not deleting
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   // --- Rename and the two-tap Delete ---
@@ -918,7 +919,7 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#chip-menu .chip-menu-delete')).toHaveText('Delete');
       await confirmDelete(page);
       await expect(chip).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('Rename preselects the stem, and the sent message carries the new path', async () => {
@@ -940,7 +941,7 @@ test.describe('Paste to upload', () => {
       expect(status).toBe(200);
       await page.locator('#btn-send').click();
       await expect(page.locator('.bubble.user').last()).toContainText('meeting notes.txt');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a bad name is refused in place; Cancel and Escape keep the old one', async () => {
@@ -966,7 +967,7 @@ test.describe('Paste to upload', () => {
       await input.press('Escape');
       await expect(page.locator('#rename-dialog')).toHaveCount(0);
       await expect(page.locator('#file-staging .file-name')).toHaveText('pasted-30-lines.txt');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a half-typed name survives a resize, another upload, and an agent reply', async () => {
@@ -986,7 +987,7 @@ test.describe('Paste to upload', () => {
       await expect(input).toBeFocused();
       await input.press('Enter');
       await expect(page.locator('#file-staging .file-name').first()).toHaveText('half-ty');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   // --- Leaving the rename dialog ---
@@ -1005,7 +1006,7 @@ test.describe('Paste to upload', () => {
       await ready(page, server.url);
       await openRename(page);
       await expect(page.locator('#rename-dialog .rename-buttons button')).toHaveText(['Cancel', 'Rename']);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   for (const spot of ['messages', 'send', 'chip']) {
@@ -1023,7 +1024,7 @@ test.describe('Paste to upload', () => {
         await expect(page.locator('#chip-menu')).toHaveCount(0);
         await expect(stagedName(page)).toHaveText('pasted-30-lines.txt'); // still staged: not sent
         await expect(page.locator('.bubble.user')).toHaveCount(0);
-      } finally { await context.close().catch(() => {}); }
+      } finally { await closeContext(context); }
     });
   }
 
@@ -1043,7 +1044,7 @@ test.describe('Paste to upload', () => {
       await page.waitForTimeout(300);
       await expect(stagedName(page)).toHaveText('pasted-30-lines.txt');
       await expect(page.locator('.bubble.user')).toHaveCount(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('dragging a selection out, padding clicks, and an IME Escape keep the dialog', async () => {
@@ -1064,7 +1065,7 @@ test.describe('Paste to upload', () => {
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true })));
       expect(prevented).toBe(true);
       await expect(dialog(page)).toHaveCount(1);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('Tab never reaches the page behind the rename dialog', async () => {
@@ -1077,7 +1078,7 @@ test.describe('Paste to upload', () => {
         expect(await page.evaluate(() => document.activeElement === document.body ||
           renameDialog.contains(document.activeElement))).toBe(true);
       }
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('while renaming: the dialog stays, Send waits, then the new name lands', async () => {
@@ -1103,7 +1104,7 @@ test.describe('Paste to upload', () => {
       await expect(dialog(page)).toHaveCount(0);
       await expect(stagedName(page)).toHaveText('new.txt');
       await expect(page.locator('#btn-send')).toBeEnabled();
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a refused rename is shown and can be retried', async () => {
@@ -1119,7 +1120,7 @@ test.describe('Paste to upload', () => {
       await page.unroute(RENAME_URL);
       await input.press('Enter');
       await expect(stagedName(page)).toHaveText('new.txt');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a lost answer is looked up: the file ends with the path the server has', async () => {
@@ -1141,7 +1142,7 @@ test.describe('Paste to upload', () => {
       const f = await fileOnDisk(page);
       expect(f.saved).toMatch(/-new\.txt$/);
       expect(f.exists).toBe(true);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('no answer at all: it times out, can be left, and Send unlocks once known', async () => {
@@ -1164,6 +1165,6 @@ test.describe('Paste to upload', () => {
       await expect(page.locator('#btn-send')).toBeEnabled({ timeout: 5000 });
       await expect(stagedName(page)).toHaveText('pasted-30-lines.txt');
       expect((await fileOnDisk(page)).exists).toBe(true);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 });

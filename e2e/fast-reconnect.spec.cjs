@@ -9,6 +9,7 @@
 const { test: base, expect } = require('@playwright/test');
 const { chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort, isPinned } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -66,7 +67,7 @@ const test = base.extend({
     try {
       await use(page);
     } finally {
-      await context.close().catch(() => {});
+      await closeContext(context);
     }
   },
 });

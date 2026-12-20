@@ -13,6 +13,7 @@
 const { test, expect } = require('@playwright/test');
 const { chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -118,7 +119,7 @@ test.describe('Chat submit / newline keyboard behavior', () => {
       await textarea.fill('hello');
       await textarea.press('Enter');
       await expectSubmitted(page, textarea);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('desktop: Shift+Enter inserts a newline, does not submit', async () => {
@@ -128,7 +129,7 @@ test.describe('Chat submit / newline keyboard behavior', () => {
       await textarea.fill('hello');
       await textarea.press('Shift+Enter');
       await expectNewline(page, textarea);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('desktop: Ctrl+Enter submits', async () => {
@@ -138,7 +139,7 @@ test.describe('Chat submit / newline keyboard behavior', () => {
       await textarea.fill('hello');
       await textarea.press('Control+Enter');
       await expectSubmitted(page, textarea);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('desktop: Cmd(Meta)+Enter submits', async () => {
@@ -148,7 +149,7 @@ test.describe('Chat submit / newline keyboard behavior', () => {
       await textarea.fill('hello');
       await textarea.press('Meta+Enter');
       await expectSubmitted(page, textarea);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('mobile: plain Enter inserts a newline, does not submit', async () => {
@@ -158,7 +159,7 @@ test.describe('Chat submit / newline keyboard behavior', () => {
       await textarea.fill('hello');
       await textarea.press('Enter');
       await expectNewline(page, textarea);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('mobile: Ctrl+Enter still submits (hardware keyboard)', async () => {
@@ -168,6 +169,6 @@ test.describe('Chat submit / newline keyboard behavior', () => {
       await textarea.fill('hello');
       await textarea.press('Control+Enter');
       await expectSubmitted(page, textarea);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 });

@@ -8,6 +8,7 @@
 const { test, expect } = require('@playwright/test');
 const { chromium } = require('playwright');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort, isPinned } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -112,7 +113,7 @@ test.describe('message style persistence', () => {
   });
 
   test.afterEach(async () => {
-    if (context) await context.close();
+    await closeContext(context);
     for (const s of new Set([a, b])) {
       if (s) { s.proc.kill(); fs.rmSync(s.dir, { recursive: true, force: true }); }
     }

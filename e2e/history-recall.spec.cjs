@@ -9,6 +9,7 @@
 const { test, expect } = require('@playwright/test');
 const { chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -47,7 +48,7 @@ const test2 = test.extend({
     const browser = await chromium.connectOverCDP(CDP_ENDPOINT, { ...(SLOW_MO > 0 && { slowMo: SLOW_MO }) });
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
-    try { await use(page); } finally { await context.close().catch(() => {}); }
+    try { await use(page); } finally { await closeContext(context); }
   },
 });
 

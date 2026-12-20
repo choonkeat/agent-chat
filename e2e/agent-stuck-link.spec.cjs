@@ -7,6 +7,7 @@
 const { test: base, expect } = require('@playwright/test');
 const { chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -47,7 +48,7 @@ const test = base.extend({
     });
     const context = await browser.newContext();
     const page = await context.newPage();
-    try { await use(page); } finally { await context.close().catch(() => {}); }
+    try { await use(page); } finally { await closeContext(context); }
   },
 });
 

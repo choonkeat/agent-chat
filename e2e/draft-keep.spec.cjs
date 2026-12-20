@@ -10,6 +10,7 @@
 const { test, expect } = require('@playwright/test');
 const { chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -111,7 +112,7 @@ test.describe('Draft in the text box is kept', () => {
       await expect(page.locator('.bubble.user', { hasText: 'from another agent' })).toBeVisible({ timeout: 5000 });
       await expect(textarea).toHaveValue('an intricate half-typed prompt');
       await expect(textarea).toHaveJSProperty('readOnly', false);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('own send still empties the box and unlocks it', async () => {
@@ -124,7 +125,7 @@ test.describe('Draft in the text box is kept', () => {
       await expect(page.locator('.bubble.user', { hasText: 'hello' })).toBeVisible({ timeout: 5000 });
       await expect(textarea).toHaveValue('');
       await expect(textarea).toHaveJSProperty('readOnly', false);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a reload puts the draft back; a send stops it coming back', async () => {
@@ -141,7 +142,7 @@ test.describe('Draft in the text box is kept', () => {
       await expect(textarea).toHaveValue('');
       textarea = await ready(page, server.url);
       await expect(textarea).toHaveValue('');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('another session does not pick up the draft', async () => {
@@ -161,7 +162,7 @@ test.describe('Draft in the text box is kept', () => {
       await expect(other).toHaveValue('');
       const keys = await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('agent-chat-draft:')));
       expect(keys).toEqual(['agent-chat-draft:draft-session-a']);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('old and surplus copies are pruned when a page opens', async () => {
@@ -187,6 +188,6 @@ test.describe('Draft in the text box is kept', () => {
       expect(drafts).toContain('agent-chat-draft:s0');
       expect(drafts).not.toContain('agent-chat-draft:s24');
       expect(left).toContain('unrelated');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 });

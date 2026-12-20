@@ -15,6 +15,7 @@
 const { test, expect } = require('@playwright/test');
 const { chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort } = require('./server-port.cjs');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -149,7 +150,7 @@ test.describe('on-screen keyboard re-pins the conversation', () => {
       await page.waitForTimeout(400);
 
       expect(await overlapPx(page)).toBe(0);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('a reader who scrolled up is not yanked to the bottom', async () => {
@@ -173,7 +174,7 @@ test.describe('on-screen keyboard re-pins the conversation', () => {
       const atBottom = await page.evaluate(() =>
         document.documentElement.scrollHeight - window.scrollY - window.innerHeight < 40);
       expect(atBottom).toBe(false);
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 
   test('the visualViewport path is wired up (iOS Safari standalone tab)', async () => {
@@ -182,6 +183,6 @@ test.describe('on-screen keyboard re-pins the conversation', () => {
       await ready(page, server.url);
       const types = await page.evaluate(() => window.__vvListeners || []);
       expect(types).toContain('resize');
-    } finally { await context.close().catch(() => {}); }
+    } finally { await closeContext(context); }
   });
 });

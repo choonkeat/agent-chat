@@ -5,6 +5,7 @@
 // chat log.
 const { test, expect, chromium } = require('@playwright/test');
 const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
 const { serverPort } = require('./server-port.cjs');
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
@@ -54,7 +55,7 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
-  await context?.close();
+  await closeContext(context);
   server?.proc.kill();
 });
 
