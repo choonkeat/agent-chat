@@ -14,3 +14,7 @@ test-results/
 /*.png
 .pi/
 /my-agent-chat-rules.tmpl
+
+# Chat logs live in their own private repo (choonkeat/agent-chat-agent-chat),
+# cloned here as a nested, ignored checkout.
+/agent-chats/
