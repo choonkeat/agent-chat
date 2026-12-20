@@ -1,0 +1,184 @@
+// @ts-check
+// Starter mode (?starter=1): a host page shows only the text box, before any
+// agent exists. Send hands the message to the host and never queues it here.
+const { test: base, expect } = require('@playwright/test');
+const { chromium } = require('@playwright/test');
+const { gotoRetry } = require('./goto-retry.cjs');
+const { closeContext } = require('./close-context.cjs');
+const { serverPort } = require('./server-port.cjs');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const CDP_ENDPOINT = process.env.CDP_ENDPOINT
+  || (process.env.BROWSER_CDP_PORT ? `http://localhost:${process.env.BROWSER_CDP_PORT}` : 'http://chrome:9223');
+
+function startServer() {
+  return new Promise((resolve, reject) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-chat-starter-'));
+    const bin = path.resolve(__dirname, '..', 'npm-platforms', 'linux-x64', 'bin', 'agent-chat');
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('AGENT_CHAT_')));
+    env.AGENT_CHAT_PORT = serverPort();
+    const proc = spawn(bin, ['-no-stdio-mcp', '-welcome-replies', ''], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    proc.stderr.on('data', (c) => {
+      stderr += c.toString();
+      const m = stderr.match(/Agent Chat UI: (http:\/\/localhost:\d+)/);
+      if (m) resolve({ url: m[1], proc, dir });
+    });
+    proc.on('error', reject);
+    setTimeout(() => reject(new Error('Server did not start within 10s: ' + stderr)), 10000);
+  });
+}
+
+async function stopServer(s) {
+  if (s.proc.exitCode === null) {
+    const gone = new Promise((resolve) => s.proc.once('exit', resolve));
+    s.proc.kill('SIGTERM');
+    await gone;
+  }
+  fs.rmSync(s.dir, { recursive: true, force: true });
+}
+
+const test = base.extend({
+  page: async ({}, use) => {
+    const browser = await chromium.connectOverCDP(CDP_ENDPOINT);
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try { await use(page); } finally { await closeContext(context); }
+  },
+});
+
+// The host page is served from agent-chat's own origin (as on swe-swe, where
+// the path proxy makes both same-origin) and records what the frame posts.
+async function openHost(page, url, query) {
+  await page.route(url + '/host', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<body><script>window.got = []; addEventListener('message', (e) => got.push(e.data));</script>
+      <iframe id="f" style="width:600px;height:300px" src="/?parent_url=${encodeURIComponent(url + '/host')}&${query}"></iframe>`,
+  }));
+  await gotoRetry(page, url + '/host');
+  return page.frameLocator('#f');
+}
+const got = (page, type) => page.evaluate((t) => window.got.filter((m) => m.type === t), type);
+const reply = (page, msg) => page.evaluate((m) => document.getElementById('f').contentWindow.postMessage(m, '*'), msg);
+const inner = (page) => page.frames().find((f) => f.url().includes('parent_url='));
+
+test.describe('starter mode', () => {
+  let server;
+  test.beforeEach(async () => { server = await startServer(); });
+  test.afterEach(async () => { await stopServer(server); });
+
+  test('Send hands text and files to the host, and queues nothing', async ({ page }) => {
+    const f = await openHost(page, server.url, 'starter=1');
+    await expect.poll(() => got(page, 'agent-chat-starter-ready')).toHaveLength(1);
+    await expect(f.locator('#messages')).toBeHidden();
+    await expect(f.locator('#chat-header')).toBeHidden();
+
+    await f.locator('#file-picker').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    await expect(f.locator('#btn-send')).toBeEnabled();
+    await f.locator('#chat-input').fill('fix the login page');
+    await f.locator('#btn-send').click();
+
+    await expect.poll(() => got(page, 'agent-chat-starter-send')).toHaveLength(1);
+    const [msg] = await got(page, 'agent-chat-starter-send');
+    expect(msg.text).toBe('fix the login page');
+    expect(msg.files).toHaveLength(1);
+    expect(msg.files[0].type).toContain('text/plain');
+    expect(fs.readFileSync(msg.files[0].path, 'utf8')).toBe('hello');
+
+    // Locked, still showing what was sent; a second Enter sends nothing more.
+    await expect(f.locator('#chat-input')).toHaveValue('fix the login page');
+    await expect(f.locator('#btn-send')).toBeDisabled();
+    await f.locator('#chat-input').press('Control+Enter');
+    expect(await got(page, 'agent-chat-starter-send')).toHaveLength(1);
+    await expect(f.locator('.bubble.user')).toHaveCount(0);
+    expect(await got(page, 'agent-chat-first-user-message')).toHaveLength(0);
+  });
+
+  test('a failed start gives the text and files back with the reason', async ({ page }) => {
+    const f = await openHost(page, server.url, 'starter=1');
+    await f.locator('#file-picker').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    await expect(f.locator('#btn-send')).toBeEnabled();
+    await f.locator('#chat-input').fill('try me');
+    await f.locator('#btn-send').click();
+    await expect.poll(() => got(page, 'agent-chat-starter-send')).toHaveLength(1);
+    await reply(page, { type: 'agent-chat-starter-failed', error: 'no agent installed' });
+
+    await expect(f.locator('#starter-note')).toHaveText('no agent installed');
+    await expect(f.locator('#chat-input')).toHaveValue('try me');
+    await expect(f.locator('#file-staging .file-chip')).toHaveCount(1);
+    await f.locator('#btn-send').click();
+    await expect.poll(() => got(page, 'agent-chat-starter-send')).toHaveLength(2);
+    expect((await got(page, 'agent-chat-starter-send'))[1].files).toHaveLength(1);
+  });
+
+  test('a sent message does not come back as a draft', async ({ page }) => {
+    const f = await openHost(page, server.url, 'starter=1');
+    await f.locator('#chat-input').fill('once only');
+    await f.locator('#btn-send').click();
+    await reply(page, { type: 'agent-chat-starter-sent' });
+    await expect(f.locator('#chat-input')).toHaveValue('');
+    await page.reload();
+    await expect.poll(() => got(page, 'agent-chat-starter-ready')).toHaveLength(1);
+    await expect(f.locator('#chat-input')).toHaveValue('');
+  });
+
+  test('spoken words wait in the box until Send', async ({ page }) => {
+    await page.addInitScript(() => { window.webkitSpeechRecognition = class { start() {} abort() {} }; });
+    const f = await openHost(page, server.url, 'starter=1');
+    await expect.poll(() => got(page, 'agent-chat-starter-ready')).toHaveLength(1);
+    await inner(page).evaluate(() => {
+      voiceMode = true;
+      startListening();
+      voiceRecognition.onresult({ results: [Object.assign([{ transcript: 'fix the login page' }], { isFinal: true })] });
+    });
+    await expect(f.locator('#chat-input')).toHaveValue('fix the login page');
+    expect(await got(page, 'agent-chat-starter-send')).toHaveLength(0);
+  });
+
+  test('the host learns the height as the box grows', async ({ page }) => {
+    const f = await openHost(page, server.url, 'starter=1');
+    const last = async () => (await got(page, 'agent-chat-starter-height')).pop()?.height || 0;
+    await expect.poll(last).toBeGreaterThan(20);
+    const before = await last();
+    await f.locator('#chat-input').fill('one\ntwo\nthree\nfour');
+    await expect.poll(last).toBeGreaterThan(before);
+  });
+
+  test('without a host page the parameter does nothing', async ({ page }) => {
+    await gotoRetry(page, server.url + '/?starter=1');
+    await expect(page.locator('#messages')).toBeVisible();
+  });
+});
+
+test.describe('links=parent', () => {
+  let server;
+  test.beforeEach(async () => { server = await startServer(); });
+  test.afterEach(async () => { await stopServer(server); });
+
+  async function clickLink(page, query, href) {
+    const f = await openHost(page, server.url, query);
+    await expect(f.locator('.bubble', { hasText: 'Connected' })).toBeVisible();
+    // Chrome drops clicks into a frame that has not painted yet.
+    await page.waitForTimeout(500);
+    await inner(page).evaluate((h) => { addAgentMessage('[go](' + h + ')', null, null, Date.now()); }, href);
+    return f.locator('.bubble a', { hasText: 'go' });
+  }
+
+  test('a session link is handed to the host', async ({ page }) => {
+    const a = await clickLink(page, 'links=parent', '/session/abc?assistant=claude&session=chat');
+    await a.click();
+    await expect.poll(() => got(page, 'agent-chat-open-link')).toHaveLength(1);
+    expect((await got(page, 'agent-chat-open-link'))[0].url).toBe(server.url + '/session/abc?assistant=claude&session=chat');
+  });
+
+  test('without the parameter it is not handed over as a session link', async ({ page }) => {
+    const a = await clickLink(page, 'x=1', '/session/abc');
+    await a.click();
+    // As before: this test's host is localhost, which goes to App Preview.
+    await expect.poll(() => got(page, 'agent-chat-open-preview')).toHaveLength(1);
+    expect(await got(page, 'agent-chat-open-link')).toHaveLength(0);
+  });
+});

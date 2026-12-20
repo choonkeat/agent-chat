@@ -125,6 +125,17 @@ function isLocalPreviewHost(host) {
     || host.slice(-7) === '.lvh.me';
 }
 
+// The embedder appends `links=parent` when it opens its own session links in
+// the page the user is on (swe-swe's homepage). Then a plain click on a link to
+// one of its sessions, or to resume one, is handed to it as
+// `agent-chat-open-link` instead of opening a tab.
+var hostOpensLinks = new URLSearchParams(window.location.search).get('links') === 'parent';
+function isHostPageLink(url) {
+  if (!hostOpensLinks) return false;
+  try { if (url.origin !== new URL(parentBaseUrl).origin) return false; } catch (_) { return false; }
+  return /^\/(session|api\/fork)\//.test(url.pathname);
+}
+
 // Intercept clicks on local links inside chat bubbles: instead of opening a new
 // browser tab, ask the embedder to load them in its App Preview pane. Posted to
 // the parent window as `agent-chat-open-preview`; swe-swe listens for it and
@@ -149,6 +160,11 @@ if (messages) {
     var url;
     try { url = new URL(a.href, window.location.href); } catch (_) { return; }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+    if (isHostPageLink(url)) {
+      e.preventDefault();
+      window.parent.postMessage({ type: 'agent-chat-open-link', url: url.href }, new URL(parentBaseUrl).origin);
+      return;
+    }
     if (!isLocalPreviewHost(url.hostname)) return;
     e.preventDefault();
     window.parent.postMessage({ type: 'agent-chat-open-preview', url: a.href }, '*');
@@ -3792,6 +3808,10 @@ function handleSend() {
     sendAside(text, fileRefs);
     return;
   }
+  if (starterMode) {
+    sendStarter(text, fileRefs);
+    return;
+  }
   acHide(); // a list left open would sit over the empty box after the send
 
   // Emptied before the message is submitted, not after: the pipeline draws the
@@ -5340,6 +5360,8 @@ function speakText(text, onDone) {
 }
 
 function addSystemBubble(text) {
+  // Starter mode hides the bubbles; a dead mic must still say why.
+  if (starterMode && /^(Voice error|Mic |SpeechRecognition|Failed to start mic)/.test(text)) showStarterNote(text);
   var MAX_VISIBLE = 2;
 
   // Add the new bubble first
@@ -5475,6 +5497,13 @@ function setupSpeechRecognition() {
     // In aside mode the words are part of the side question. They wait in the
     // box: only a tap on Ask aside may open the new tab.
     if (asideMode) {
+      addSpokenToAside(text);
+      setTimeout(function () { if (voiceMode) startListening(); }, 300);
+      return;
+    }
+
+    // Starter mode: nothing may start before the user taps Send.
+    if (starterMode) {
       addSpokenToAside(text);
       setTimeout(function () { if (voiceMode) startListening(); }, 300);
       return;
@@ -5938,7 +5967,9 @@ function connect() {
         // finished runs and all. Keep the ding quiet until it's live.
         historyStreaming = true;
         // Don't steal focus on a background reconnect; do focus on first connect.
-        enableInput(undefined, !isReconnect);
+        // Starter mode never does: it is a box on someone else's page.
+        enableInput(undefined, !isReconnect && !starterMode);
+        if (starterMode) starterConnected();
         break;
 
       case 'historyEnd':
@@ -6939,6 +6970,84 @@ chatInput.addEventListener('keydown', function (e) {
   e.preventDefault();
   cancelAside();
 });
+
+// --- Starter mode ---
+// `?starter=1` in a frame: a host page (swe-swe's homepage) shows only the text
+// box, before any agent exists. Files, paste and mic work as always, but Send
+// hands the message to the host, which starts a session with it, and nothing
+// ever enters this server's queue. Files are already on the server's disk, so
+// their paths are enough.
+//
+// To the host:   agent-chat-starter-ready, -height {height}, -send {text, files}
+// From the host: agent-chat-starter-sent (forget the draft),
+//                agent-chat-starter-failed {error} (unlock; text and files stay)
+var starterMode = window.parent !== window && !!parentBaseUrl
+  && new URLSearchParams(window.location.search).get('starter') === '1';
+var starterSending = false;
+var starterNote = null;
+
+function postStarter(msg) {
+  window.parent.postMessage(msg, new URL(parentBaseUrl).origin);
+}
+
+function showStarterNote(text) {
+  starterNote.textContent = text;
+  starterNote.hidden = !text;
+}
+
+function lockStarter(on) {
+  starterSending = on;
+  chatEl.classList.toggle('starter-sending', on);
+  chatInput.readOnly = on;
+  chatInput.classList.toggle('sending', on);
+  sendBtn.classList.toggle('sending', on);
+  btnAttach.disabled = on;
+  if (on) sendBtn.disabled = true;
+  else updateSendButton();
+}
+
+function starterConnected() {
+  if (starterSending) lockStarter(true); // a reconnect unlocked the box
+  postStarter({ type: 'agent-chat-starter-ready' });
+}
+
+function sendStarter(text, files) {
+  if (starterSending || hasUploadsPending()) return;
+  if (voiceMode) disableVoiceMode();
+  acHide();
+  showStarterNote('');
+  lockStarter(true);
+  postStarter({
+    type: 'agent-chat-starter-send',
+    text: text,
+    files: files.map(function (f) { return { path: f.path, type: f.type || '', name: f.name, size: f.size }; })
+  });
+}
+
+if (starterMode) {
+  document.documentElement.classList.add('starter-mode');
+  chatInput.placeholder = 'What do you want to work on?';
+  acTriggers = {}; // no agent to complete commands for, and no room for the list
+  starterNote = document.createElement('div');
+  starterNote.id = 'starter-note';
+  starterNote.setAttribute('role', 'status');
+  starterNote.hidden = true;
+  var starterFooter = document.getElementById('chat-footer');
+  starterFooter.insertBefore(starterNote, starterFooter.firstChild);
+  window.addEventListener('message', function (e) {
+    if (e.source !== window.parent || e.origin !== new URL(parentBaseUrl).origin || !e.data) return;
+    if (e.data.type === 'agent-chat-starter-failed') {
+      lockStarter(false);
+      showStarterNote(e.data.error || 'Could not start. Try again.');
+    } else if (e.data.type === 'agent-chat-starter-sent') {
+      chatInput.value = '';
+      saveDraftNow();
+    }
+  });
+  new ResizeObserver(function () {
+    postStarter({ type: 'agent-chat-starter-height', height: Math.ceil(starterFooter.getBoundingClientRect().height) });
+  }).observe(starterFooter);
+}
 
 // --- Startup ---
 // If AGENT_CHAT_DEFER_STARTUP is set, skip automatic connect/playback
