@@ -2,6 +2,36 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [0.25.0] — 2026-12-20
+
+### Changes
+- **Ask aside uses the main text box.** It no longer opens a small box of
+  its own, so you can attach files, paste and use the mic. Your half-typed
+  draft and its files are put away, and come back when you send or cancel.
+- **Attached files show in the side chat.** Files sent with Ask aside
+  appear there as a thumbnail, preview or link. The side chat keeps its own
+  copy of each one.
+- **Shorter first message in a side chat.** It is now a link to the
+  original chat's log, the quote and your question, without labels.
+- **Bring back is removed.** The button, its card and the drafted summary
+  are gone. So are the tools swe-swe used for it and for side-conversation
+  logs: post_card, chatlog_close and chatlog_reopen. The agent's own
+  chatlog_close stays. A simpler way for one session to refer to another
+  will come later.
+
+### Fixes
+- **Draft reply and Ask aside stay clear of the phone's Copy menu.** On
+  touch screens they go on the opposite side of the selected text and do
+  not cover it. When there is no room above, they are cut off by the edge
+  of the screen instead of hidden, so you can scroll to them.
+- **Numbered lists keep their numbers when quoted.** Quoting part of a list
+  now keeps the numbers shown on the page.
+- **Saved secrets work on network disks and shared home folders.** A saved
+  secret could not be used when its connection file in the home folder was
+  dead. There is now a second one in a private temporary folder, and each
+  is tried. If neither works, the request fails before asking you to type
+  the secret.
+
 ## [0.24.0] — 2026-12-19
 
 ### Changes
