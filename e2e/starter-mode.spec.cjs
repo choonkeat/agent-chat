@@ -63,6 +63,16 @@ async function openHost(page, url, query) {
 }
 const got = (page, type) => page.evaluate((t) => window.got.filter((m) => m.type === t), type);
 const reply = (page, msg) => page.evaluate((m) => document.getElementById('f').contentWindow.postMessage(m, '*'), msg);
+// Chrome drops clicks into a frame that has not painted yet, so click again
+// until the host has `count` sends. A repeat cannot send twice: the box locks.
+async function clickSend(page, f, count = 1) {
+  await expect(async () => {
+    if ((await got(page, 'agent-chat-starter-send')).length < count) {
+      await f.locator('#btn-send').click({ timeout: 1000 });
+    }
+    await expect.poll(() => got(page, 'agent-chat-starter-send'), { timeout: 1000 }).toHaveLength(count);
+  }).toPass({ timeout: 15000 });
+}
 const inner = (page) => page.frames().find((f) => f.url().includes('parent_url='));
 
 test.describe('starter mode', () => {
@@ -79,9 +89,8 @@ test.describe('starter mode', () => {
     await f.locator('#file-picker').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
     await expect(f.locator('#btn-send')).toBeEnabled();
     await f.locator('#chat-input').fill('fix the login page');
-    await f.locator('#btn-send').click();
+    await clickSend(page, f);
 
-    await expect.poll(() => got(page, 'agent-chat-starter-send')).toHaveLength(1);
     const [msg] = await got(page, 'agent-chat-starter-send');
     expect(msg.text).toBe('fix the login page');
     expect(msg.files).toHaveLength(1);
@@ -102,22 +111,20 @@ test.describe('starter mode', () => {
     await f.locator('#file-picker').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
     await expect(f.locator('#btn-send')).toBeEnabled();
     await f.locator('#chat-input').fill('try me');
-    await f.locator('#btn-send').click();
-    await expect.poll(() => got(page, 'agent-chat-starter-send')).toHaveLength(1);
+    await clickSend(page, f);
     await reply(page, { type: 'agent-chat-starter-failed', error: 'no agent installed' });
 
     await expect(f.locator('#starter-note')).toHaveText('no agent installed');
     await expect(f.locator('#chat-input')).toHaveValue('try me');
     await expect(f.locator('#file-staging .file-chip')).toHaveCount(1);
-    await f.locator('#btn-send').click();
-    await expect.poll(() => got(page, 'agent-chat-starter-send')).toHaveLength(2);
+    await clickSend(page, f, 2);
     expect((await got(page, 'agent-chat-starter-send'))[1].files).toHaveLength(1);
   });
 
   test('a sent message does not come back as a draft', async ({ page }) => {
     const f = await openHost(page, server.url, 'starter=1');
     await f.locator('#chat-input').fill('once only');
-    await f.locator('#btn-send').click();
+    await clickSend(page, f);
     await reply(page, { type: 'agent-chat-starter-sent' });
     await expect(f.locator('#chat-input')).toHaveValue('');
     await page.reload();
