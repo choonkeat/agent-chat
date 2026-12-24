@@ -15,6 +15,14 @@ const ROLE_MAP = {
 // blocks (which gets blockquoted alongside the surrounding body).
 const TURN_RE = /^(?!>)(?:## ([A-Za-z]+)|\*\*([A-Za-z]+)\*\*)\s*$/;
 const ELAPSED_RE = /^(?!>)<small>\s*(?:took\s+)?([^<]+?)\s*<\/small><br\s*\/?>?\s*$/i;
+// Whose machine a user turn was typed on, when not the session's own.
+const FROM_RE = /^(?!>)<small>from ([^<]+)<\/small><br>\s*$/;
+
+function decodeEntities(s) {
+  const t = document.createElement('textarea');
+  t.innerHTML = s;
+  return t.value;
+}
 
 function unblockquote(s) {
   return s.split('\n').map(line => line.replace(/^> ?/, '')).join('\n');
@@ -80,10 +88,11 @@ function splitTurnsFromTables(body) {
 }
 
 // Heading / bold-line parser. A turn starts on a line matching TURN_RE
-// (`## Role` or `**Role**`). Two pieces of metadata may appear adjacent to
+// (`## Role` or `**Role**`). Metadata may appear adjacent to
 // turn markers and are extracted into structured fields rather than left in
 // the bubble body:
 //   - Pre-marker `<small>took NN.Ns</small><br>` line  → turn.elapsed
+//   - Pre-marker `<small>from NAME</small><br>` line   → turn.from
 //   - Trailing `[Quick replies]\n- A\n- B\n` block      → turn.replies
 function splitTurnsFromHeadings(body) {
   const lines = body.split('\n');
@@ -91,6 +100,7 @@ function splitTurnsFromHeadings(body) {
   const preamble = [];
   let current = null;
   let pendingElapsed = null;
+  let pendingFrom = null;
 
   for (const line of lines) {
     const turnMatch = line.match(TURN_RE);
@@ -98,8 +108,13 @@ function splitTurnsFromHeadings(body) {
     const role = rawRole && ROLE_MAP[rawRole.toLowerCase()];
     if (role) {
       if (current) turns.push(current);
-      current = { role, lines: [], elapsed: pendingElapsed };
-      pendingElapsed = null;
+      current = { role, lines: [], elapsed: pendingElapsed, from: pendingFrom };
+      pendingElapsed = pendingFrom = null;
+      continue;
+    }
+    const fromMatch = line.match(FROM_RE);
+    if (fromMatch) {
+      pendingFrom = decodeEntities(fromMatch[1]);
       continue;
     }
     const elapsedMatch = line.match(ELAPSED_RE);
@@ -122,7 +137,7 @@ function splitTurnsFromHeadings(body) {
       let bodyText = t.lines.join('\n').trim();
       bodyText = unblockquote(bodyText);
       const { body: stripped, replies } = extractQuickReplies(bodyText);
-      return { role: t.role, body: stripped.trim(), elapsed: t.elapsed, replies };
+      return { role: t.role, body: stripped.trim(), elapsed: t.elapsed, from: t.from, replies };
     }),
   };
 }
@@ -402,6 +417,13 @@ async function loadChat(mdPath, container) {
         const el = document.createElement('div');
         el.className = 'elapsed-time';
         el.textContent = turn.elapsed;
+        container.appendChild(el);
+      }
+      if (turn.from) {
+        const el = document.createElement('div');
+        el.className = 'bubble-from';
+        el.textContent = 'from ' + turn.from;
+        el.title = turn.from;
         container.appendChild(el);
       }
       const bubble = document.createElement('div');

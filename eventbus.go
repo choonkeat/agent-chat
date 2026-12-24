@@ -40,6 +40,8 @@ type UserMessage struct {
 	// from the user, e.g. a tool page running a tool (step 2 of MCP Apps).
 	// They ride with the next delivered batch, on its first message.
 	Notes []string `json:"notes,omitempty"`
+	// From names the teammate's machine it was typed on (sender.go).
+	From string `json:"from,omitempty"`
 }
 
 // Event represents a chat event sent to browser clients.
@@ -60,6 +62,9 @@ type Event struct {
 	QuickReplies []string  `json:"quick_replies,omitempty"`
 	Files        []FileRef `json:"files,omitempty"`
 	Timestamp    int64     `json:"ts,omitempty"` // Unix milliseconds
+	// From, on a userMessage, names the teammate's machine it was typed on, as
+	// it was called at the time (sender.go). Empty: this machine.
+	From string `json:"from,omitempty"`
 
 	// AgentToolSeq + AgentToolName stamp events with the per-tool ordinal of
 	// the MCP call that produced them, so consumers (e.g. swe-swe-server's
@@ -241,7 +246,7 @@ func pendingUserMessages(events []Event) []UserMessage {
 		if consumed[e.ID] || deleted[e.ID] {
 			continue
 		}
-		pending = append(pending, UserMessage{ID: e.ID, Text: e.Text, Files: e.Files})
+		pending = append(pending, UserMessage{ID: e.ID, Text: e.Text, Files: e.Files, From: e.From})
 	}
 	return pending
 }
@@ -339,13 +344,7 @@ func (eb *EventBus) pushUserMessage(msg UserMessage) {
 // agent. The returned ID is the same one carried by the userMessage event and
 // the eventual userMessagesConsumed event.
 func (eb *EventBus) ReceiveUserMessage(text string, files []FileRef, template string) string {
-	id := uuid.New().String()
-	// The broadcast event carries the raw text only — the browser bubble must
-	// show what the user actually typed. The template rides on the queued
-	// UserMessage so it wraps the text only when the agent drains it.
-	eb.Publish(Event{Type: "userMessage", ID: id, Text: text, Files: files})
-	eb.pushUserMessage(UserMessage{ID: id, Text: text, Files: files, Template: template})
-	return id
+	return eb.ReceiveUserCommand("", "", text, files, template)
 }
 
 // ReceiveUserCommand is ReceiveUserMessage for a `/clear-and-then …` or
@@ -354,18 +353,19 @@ func (eb *EventBus) ReceiveUserMessage(text string, files []FileRef, template st
 // show that the agent was reset here and how; the queued copy is the
 // instruction alone, because an agent handed "/clear-and-then fix it" would
 // wonder what to do with the first word. An empty command is an ordinary
-// message.
-func (eb *EventBus) ReceiveUserCommand(command, text string, files []FileRef, template string) string {
-	if command == "" {
-		return eb.ReceiveUserMessage(text, files, template)
-	}
+// message. from is the teammate's machine it was typed on, if any.
+func (eb *EventBus) ReceiveUserCommand(from, command, text string, files []FileRef, template string) string {
 	shown := command
-	if text != "" {
-		shown += " " + text
+	if shown != "" && text != "" {
+		shown += " "
 	}
+	shown += text
 	id := uuid.New().String()
-	eb.Publish(Event{Type: "userMessage", ID: id, Text: shown, Files: files})
-	eb.pushUserMessage(UserMessage{ID: id, Text: text, Files: files, Template: template})
+	// The broadcast event carries the raw text only — the browser bubble must
+	// show what the user actually typed. The template rides on the queued
+	// UserMessage so it wraps the text only when the agent drains it.
+	eb.Publish(Event{Type: "userMessage", ID: id, Text: shown, Files: files, From: from})
+	eb.pushUserMessage(UserMessage{ID: id, Text: text, Files: files, Template: template, From: from})
 	return id
 }
 
@@ -377,9 +377,9 @@ func (eb *EventBus) ReceiveUserCommand(command, text string, files []FileRef, te
 // The server reading the message IS the receipt here (no agent round-trip can
 // confirm it later), so it also broadcasts userMessagesRead — otherwise these
 // bubbles would sit at "handed over, unacknowledged" forever.
-func (eb *EventBus) PublishConsumedUserMessage(text string, files []FileRef) string {
+func (eb *EventBus) PublishConsumedUserMessage(from, text string, files []FileRef) string {
 	id := uuid.New().String()
-	eb.Publish(Event{Type: "userMessage", ID: id, Text: text, Files: files})
+	eb.Publish(Event{Type: "userMessage", ID: id, Text: text, Files: files, From: from})
 	eb.Publish(Event{Type: "userMessagesConsumed", IDs: []string{id}})
 	eb.Publish(Event{Type: "userMessagesRead", IDs: []string{id}})
 	return id
@@ -730,6 +730,10 @@ func FormatMessages(msgs []UserMessage) string {
 		text := m.Text
 		if isVoice {
 			text = strings.TrimPrefix(text, "\U0001f3a4 ")
+		}
+		if m.From != "" {
+			// Not in the template: a rules file of the user's own must show it too.
+			text = "[from " + m.From + "] " + text
 		}
 		data.Messages = append(data.Messages, messageData{Text: text, IsVoice: isVoice})
 		for _, f := range m.Files {
