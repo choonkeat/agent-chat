@@ -103,6 +103,11 @@ func renderChatBubble(e Event, st *renderState, imageMap map[string]string) stri
 		if body == "" && imgBlock == "" {
 			return ""
 		}
+		if e.From != "" {
+			// Above the marker, like "took": an older viewer then shows it as
+			// such a line instead of losing the turn.
+			fmt.Fprintf(&b, "<small>from %s</small><br>\n", senderMarkup.Replace(e.From))
+		}
 		b.WriteString("**USER**\n\n")
 		if body != "" {
 			b.WriteString(blockquoteText(body))
@@ -176,6 +181,10 @@ func renderChatBubble(e Event, st *renderState, imageMap map[string]string) stri
 	}
 	return b.String()
 }
+
+// senderMarkup shows a machine name as it is, inside a line of markdown.
+var senderMarkup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;",
+	"*", "&#42;", "_", "&#95;", "`", "&#96;", "~", "&#126;", "\\", "&#92;", "$", "&#36;")
 
 // blockquoteText prefixes every line of s with `> `, matching CommonMark
 // blockquote semantics. A line that is already `>`-prefixed nests deeper

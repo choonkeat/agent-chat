@@ -1333,6 +1333,19 @@ function sendUnsend(messageId) {
   if (bubble) bubble.remove();
 }
 
+// Whose machine a message was typed on, on one line above its bubble. Only the
+// server knows (sender.go), so a bubble drawn on the way out gets it with the
+// echo. It lives inside the bubble to move, dim and leave with it.
+function labelSender(bubble, from) {
+  if (!from) return;
+  var el = document.createElement('div');
+  el.className = 'bubble-from';
+  el.textContent = 'from ' + from;
+  el.title = from;
+  bubble.classList.add('has-from');
+  bubble.insertBefore(el, bubble.firstChild);
+}
+
 function addAgentMessage(text, files, extraClass, timestamp, seq, forkable, filePaths) {
   if (text || (files && files.length > 0)) {
     addBubble(text, 'agent', files, extraClass, timestamp, undefined, seq, forkable, filePaths);
@@ -3457,6 +3470,7 @@ function adoptUnsentBubble(displayText, data) {
   // the same way a server-drawn bubble does.
   div.dataset.msgId = data.id;
   div.dataset.sentAt = String(data.ts || Date.now());
+  labelSender(div, data.from);
   // The optimistic bubble already drew one when it was added.
   if (!div.querySelector('.bubble-pending-menu')) {
     div.appendChild(makeOverflowButton('bubble-pending-menu'));
@@ -5887,7 +5901,7 @@ function replayHistory(history) {
           // proven-read message renders as a plain bubble, matching what every
           // other tab is showing.
           var stillPending = event.id && !readIds[event.id];
-          addBubble(displayText, 'user', event.files, isVoiceMsg ? 'voice' : null, event.ts, stillPending ? event.id : undefined, undefined, undefined, event.file_paths);
+          labelSender(addBubble(displayText, 'user', event.files, isVoiceMsg ? 'voice' : null, event.ts, stillPending ? event.id : undefined, undefined, undefined, event.file_paths), event.from);
           // Handed over but never proven: same pending bubble, no Delete.
           if (stillPending && consumedIds[event.id]) {
             markMessagesHandedOver([event.id]);
@@ -6090,7 +6104,7 @@ function connect() {
           // draw. Pass the id otherwise, so addBubble marks the bubble pending
           // until userMessagesConsumed clears it.
           if (!adoptUnsentBubble(displayText, data)) {
-            addBubble(displayText, 'user', data.files, isVoiceMsg ? 'voice' : null, data.ts, data.id, undefined, undefined, data.file_paths);
+            labelSender(addBubble(displayText, 'user', data.files, isVoiceMsg ? 'voice' : null, data.ts, data.id, undefined, undefined, data.file_paths), data.from);
           }
         }
         // Unlock the box now that our message is confirmed. Never empty it:
@@ -6341,7 +6355,7 @@ async function buildExportHtml(opts) {
     // sent rather than the rendered text. innerHTML alone would drop the
     // clone's dataset, so it is re-emitted as an attribute here.
     var md = b.dataset.md || '';
-    items.push('<div class="bubble ' + role + voice + '"'
+    items.push('<div class="bubble ' + role + voice + (b.classList.contains('has-from') ? ' has-from' : '') + '"'
       + (md ? ' data-md="' + escapeAttr(md) + '"' : '') + '>'
       + bubbleClone.innerHTML + '</div>');
   }
@@ -6353,6 +6367,8 @@ async function buildExportHtml(opts) {
     + '.bubble.agent{align-self:flex-start;background:#16213e;color:#e0e0e0;border-bottom-left-radius:3px;position:relative;}'
     + '.bubble.user{align-self:flex-end;background:#2563eb;color:#fff;border-bottom-right-radius:3px;position:relative;}'
     + '.bubble.user.voice{background:#7c3aed;}'
+    + '.bubble.has-from{margin-top:1.1rem;}'
+    + '.bubble-from{position:absolute;right:0;bottom:100%;max-width:min(80vw,640px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#999;font-size:0.7rem;line-height:1.4;}'
     + '.bubble.agent.voice{background:#1e293b;border-left:3px solid #7c3aed;}'
     + '.bubble.system{align-self:center;color:#666;font-size:0.75rem;position:relative;}'
     + '.system-collapse-counter{align-self:center;color:#666;font-size:0.65rem;padding:0.15rem 0.5rem;opacity:0.5;}'

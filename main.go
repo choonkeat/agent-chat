@@ -751,6 +751,7 @@ func saveUploadedFile(fh *multipart.FileHeader) (FileRef, error) {
 }
 
 func handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	sender := newWSSender(r)
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("websocket upgrade error: %v", err)
@@ -885,11 +886,15 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			ID       string    `json:"id"`
 			Template string    `json:"template"`
 			Command  string    `json:"command"` // clear: the reset command as typed
+			Key      string    `json:"key"`     // sender: proves it is from swe-swe
+			Name     string    `json:"name"`    // sender: the machine's name
 		}
 		if json.Unmarshal(msg, &m) != nil {
 			continue
 		}
 		switch m.Type {
+		case "sender":
+			sender.set(m.Key, m.Name)
 		case "message":
 			if m.Text != "" || len(m.Files) > 0 {
 				// Check if this is a response to a pending permission prompt.
@@ -901,12 +906,12 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 					// Permission response handled — broadcast as userMessage for
 					// display, then immediately mark consumed (the message never
 					// hits the agent's queue).
-					bus.PublishConsumedUserMessage(m.Text, nil)
+					bus.PublishConsumedUserMessage(sender.name, m.Text, nil)
 				} else {
-					// ReceiveUserMessage publishes the userMessage event BEFORE
+					// ReceiveUserCommand publishes the userMessage event BEFORE
 					// queuing so browsers always see the bubble before any
 					// consumption signal that the agent may race-fire.
-					bus.ReceiveUserMessage(m.Text, m.Files, m.Template)
+					bus.ReceiveUserCommand(sender.name, "", m.Text, m.Files, m.Template)
 					// Notify browser that message is queued — it waits for this
 					// before telling the parent frame to call check_messages.
 					select {
@@ -927,11 +932,11 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			case m.Text != "" || len(m.Files) > 0:
 				// The command stays on the record — bubble and chat log show
 				// what was typed — while the agent is handed only the words.
-				bus.ReceiveUserCommand(m.Command, m.Text, m.Files, m.Template)
+				bus.ReceiveUserCommand(sender.name, m.Command, m.Text, m.Files, m.Template)
 			case m.Command != "":
 				// A bare reset: nothing for the agent to collect, but the reset
 				// itself is worth its line in the log.
-				bus.PublishConsumedUserMessage(m.Command, nil)
+				bus.PublishConsumedUserMessage(sender.name, m.Command, nil)
 			}
 			// messageQueued is sent either way: the browser waits for it before
 			// typing the resume line, and a bare `/clear` with no instruction

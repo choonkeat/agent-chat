@@ -51,6 +51,13 @@ func agentSeesCases() []agentSeesCase {
 			guidanceDeliveries.Store(0)
 			return composeCheckMessagesResult(nil, []UserMessage{{Text: "\U0001f3a4 what's the status"}})
 		}},
+		{"check_messages: a teammate's message, then one from the session's own machine", func() string {
+			guidanceDeliveries.Store(1)
+			return composeCheckMessagesResult(nil, []UserMessage{
+				{Text: "Fix the login page", From: "Ann's machine"},
+				{Text: "and the signup page"},
+			})
+		}},
 		{"check_messages: nothing waiting", func() string {
 			return composeCheckMessagesResult(nil, nil)
 		}},

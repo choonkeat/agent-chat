@@ -62,6 +62,16 @@ The TUI is invisible to the user (so don't ever call the built-in AskUserQuestio
 - `send_verbal_reply` is TERMINAL: call it when the work is COMPLETE, when you need a decision only the user can make, or to confirm before a risky/destructive step (see above). But if you promised an artifact and can safely continue, you are NOT blocked — do not finalize and do not ask permission to keep going. Keep the same turn alive, do the work, and send `send_verbal_progress` (non-blocking) at least every 60 seconds.
 - Ending your turn SUSPENDS execution — there is no background worker. Any unfinished work silently stops until the user speaks again. After `send_verbal_progress` returns, immediately continue making tool calls in the same turn.
 
-===== 5. check_messages: nothing waiting =====
+===== 5. check_messages: a teammate's message, then one from the session's own machine =====
+
+User said: [from Ann's machine] Fix the login page
+
+and the signup page
+
+This IS the user's message — execute it, do not echo it back.
+
+Reply ONLY via `send_message` (blocking, terminal) or `send_progress` (non-blocking) — TUI text and AskUserQuestion are invisible to the user. `send_progress` first, then execute; do not echo the request back. Never end a turn without `send_message`.
+
+===== 6. check_messages: nothing waiting =====
 
 {"queue":"empty"} — no user message is pending. Do NOT call send_message just to report this; the user did not ask anything. Return to your previous task, or stay silent and wait for the next user message.

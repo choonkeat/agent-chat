@@ -573,6 +573,25 @@ body {
   position: relative;
 }
 
+/* "from Ann's machine", above a message typed on a teammate's machine. Placed
+   by the bubble's right edge, so it may be wider than a short message. */
+.bubble.has-from {
+  margin-top: 1.1rem;
+}
+
+.bubble-from {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  max-width: min(80vw, 640px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+
 /* The reset command a message began with, worn as a badge above the words. */
 .bubble.user .reset-cmd {
   display: inline-block;

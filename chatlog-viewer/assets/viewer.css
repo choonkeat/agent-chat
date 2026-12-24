@@ -194,6 +194,17 @@ body {
   display: block;
 }
 
+.bubble-from {
+  align-self: flex-end;
+  max-width: 80%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #999;
+  font-size: 0.7rem;
+  margin-bottom: -0.2rem;
+}
+
 .elapsed-time {
   align-self: center;
   color: #666;
@@ -427,12 +438,13 @@ body.archive .chat > * {
 body.archive .chat > .bubble.user,
 body.archive .chat > .bubble.agent,
 body.archive .chat > .elapsed-time,
+body.archive .chat > .bubble-from,
 body.archive .chat > .frozen-replies {
   width: auto;
 }
 
 body.archive .chat > .bubble.system,
-body.archive .chat > :not(.bubble):not(.elapsed-time):not(.frozen-replies) {
+body.archive .chat > :not(.bubble):not(.elapsed-time):not(.bubble-from):not(.frozen-replies) {
   width: 100%;
 }
 
