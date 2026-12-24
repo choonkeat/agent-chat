@@ -3836,11 +3836,54 @@ function handleSend() {
 
 // Auto-grow textarea
 function autoGrow() {
-  chatInput.style.height = 'auto';
-  chatInput.style.height = Math.min(chatInput.scrollHeight, 150) + 'px';
-  chatInput.style.overflowY = chatInput.scrollHeight > 150 ? 'auto' : 'hidden';
+  fitInputHeight();
   scheduleDraftSave();
 }
+
+/** Size the box to its text, or to its placeholder when empty. Unlike
+    autoGrow this never touches the saved draft, so it is safe to call before
+    the draft is restored. */
+function fitInputHeight() {
+  chatInput.style.height = 'auto';
+  var needed = chatInput.value ? chatInput.scrollHeight : Math.max(chatInput.scrollHeight, placeholderHeight());
+  chatInput.style.height = Math.min(needed, 150) + 'px';
+  chatInput.style.overflowY = needed > 150 ? 'auto' : 'hidden';
+}
+
+/** Height the placeholder needs once wrapped. Measured as real text in a
+    hidden copy, because browsers need not count a placeholder in scrollHeight. */
+function placeholderHeight() {
+  var copy = chatInput.cloneNode(false);
+  copy.removeAttribute('id');
+  copy.removeAttribute('autofocus');
+  copy.setAttribute('aria-hidden', 'true');
+  copy.tabIndex = -1;
+  var cs = getComputedStyle(chatInput);
+  ['padding', 'border', 'fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'boxSizing'].forEach(function (k) {
+    copy.style[k] = cs[k];
+  });
+  copy.style.position = 'absolute';
+  copy.style.visibility = 'hidden';
+  copy.style.width = chatInput.offsetWidth + 'px';
+  copy.style.height = '0';
+  copy.style.minHeight = '0';
+  copy.style.overflow = 'hidden';
+  copy.value = chatInput.placeholder;
+  chatInput.parentNode.appendChild(copy);
+  var h = copy.scrollHeight;
+  copy.remove();
+  return h;
+}
+
+// A new width (first layout, screen rotation, a frame being shown) wraps the
+// text differently. Height changes are our own, so they are ignored.
+var fittedWidth = 0;
+new ResizeObserver(function () {
+  var w = chatInput.offsetWidth;
+  if (!w || w === fittedWidth) return;
+  fittedWidth = w;
+  fitInputHeight();
+}).observe(chatInput);
 
 chatInput.addEventListener('input', autoGrow);
 
@@ -7027,6 +7070,7 @@ function sendStarter(text, files) {
 if (starterMode) {
   document.documentElement.classList.add('starter-mode');
   chatInput.placeholder = 'What do you want to work on?';
+  fitInputHeight();
   acTriggers = {}; // no agent to complete commands for, and no room for the list
   starterNote = document.createElement('div');
   starterNote.id = 'starter-note';

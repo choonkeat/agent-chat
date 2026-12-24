@@ -147,6 +147,54 @@ test.describe('starter mode', () => {
     await expect.poll(last).toBeGreaterThan(before);
   });
 
+  test('the empty box fits its wrapped placeholder at phone width', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    const f = await openHost(page, server.url, 'starter=1');
+    const setWidth = (w) => page.evaluate((px) => { document.getElementById('f').style.width = px + 'px'; }, w);
+    await setWidth(356);
+    await expect.poll(() => got(page, 'agent-chat-starter-ready')).toHaveLength(1);
+    const input = f.locator('#chat-input');
+    const height = () => input.evaluate((el) => el.clientHeight);
+    // What the placeholder needs, measured as typed text would be.
+    const needed = () => input.evaluate((el) => {
+      const was = el.style.height;
+      el.style.height = 'auto';
+      el.value = el.placeholder;
+      const h = el.scrollHeight;
+      el.value = '';
+      el.style.height = was;
+      return h;
+    });
+    const fits = () => expect.poll(async () => (await height()) - (await needed())).toBe(0);
+
+    await fits();
+    const two = await height();
+    await input.fill('one\ntwo\nthree\nfour');
+    await expect.poll(height).toBeGreaterThan(two);
+    // fill('') presses Delete, and Chrome drops input into a frame that has not
+    // painted yet, so repeat it until the box really is empty.
+    await expect(async () => {
+      await input.fill('');
+      await expect(input).toHaveValue('', { timeout: 500 });
+    }).toPass();
+    await expect.poll(height).toBe(two);
+
+    await setWidth(800); // rotated: one line is enough
+    await expect.poll(height).toBeLessThan(two);
+    await fits();
+    await setWidth(356);
+    await expect.poll(height).toBe(two);
+  });
+
+  test('sizing the empty box keeps a saved draft', async ({ page }) => {
+    const f = await openHost(page, server.url, 'starter=1');
+    await expect.poll(() => got(page, 'agent-chat-starter-ready')).toHaveLength(1);
+    await f.locator('#chat-input').fill('half a thought');
+    await expect.poll(() => inner(page).evaluate(() => localStorage.getItem(draftKey))).toContain('half a thought');
+    await page.reload();
+    await expect(f.locator('#chat-input')).toHaveValue('half a thought');
+  });
+
   test('without a host page the parameter does nothing', async ({ page }) => {
     await gotoRetry(page, server.url + '/?starter=1');
     await expect(page.locator('#messages')).toBeVisible();
