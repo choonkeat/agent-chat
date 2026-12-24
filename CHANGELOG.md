@@ -2,6 +2,23 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [0.26.0] — 2026-12-24
+
+### Changes
+- **Text box for the swe-swe homepage.** The homepage can show just the
+  chat's text box, with attachments and the mic, before any session is
+  running. Send starts a session with your message and files. If it cannot
+  start, your text and files stay in the box with the reason. Needs a
+  swe-swe that supports it; older swe-swe never shows it.
+- **Session links open in the same page on the homepage.** When the chat is
+  shown there, clicking a link to a swe-swe session no longer opens a new
+  tab. Needs a swe-swe that supports it.
+
+### Fixes
+- **The text box fits its contents on phones.** An empty box now shows the
+  whole hint when it wraps to a second line, and the box is resized when
+  you rotate the screen.
+
 ## [0.25.0] — 2026-12-20
 
 ### Changes
