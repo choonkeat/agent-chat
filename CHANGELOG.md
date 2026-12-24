@@ -2,16 +2,16 @@
 
 All notable changes to agent-chat are documented in this file.
 
-## Unreleased
+## [0.27.0] — 2026-12-25
 
 ### Changes
-- **`/`, `@` and `:` lists in the swe-swe homepage text box.** Before any
-  session is running, `/` lists the commands and `@` the files of the repo
-  picked there, and `:` lists emoji. Needs a swe-swe that supports it.
-- **See whose machine a message came from.** In a session shared through the
-  swe-swe team portal, a teammate's message has "from Ann's machine" above it,
-  for everyone, in the saved chat log and for the agent. Needs a swe-swe that
-  supports it.
+- **`/`, `@` and `:` lists work in the swe-swe homepage text box** (needs a
+  newer swe-swe).
+- **Teammates' messages show whose machine they came from** in shared swe-swe
+  sessions (needs a newer swe-swe).
+
+### Fixes
+- **File names are links even in messages sent before the page was opened.**
 
 ## [0.26.0] — 2026-12-24
 
