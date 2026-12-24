@@ -59,7 +59,20 @@ async function openHost(page, url, query) {
       <iframe id="f" style="width:600px;height:300px" src="/?parent_url=${encodeURIComponent(url + '/host')}&${query}"></iframe>`,
   }));
   await gotoRetry(page, url + '/host');
-  return page.frameLocator('#f');
+  const f = page.frameLocator('#f');
+  await keysArrive(f.locator('#chat-input'));
+  return f;
+}
+// Chrome also drops keys typed into a frame that has just loaded, any frame, for
+// about a third of a second. Press Shift, which types nothing, until one lands.
+async function keysArrive(input) {
+  await input.evaluate((el) => {
+    el.addEventListener('keydown', () => { el.dataset.keysArrive = '1'; }, { once: true });
+  });
+  await expect(async () => {
+    await input.press('Shift');
+    await expect(input).toHaveAttribute('data-keys-arrive', '1', { timeout: 100 });
+  }).toPass({ timeout: 10000, intervals: [50] });
 }
 const got = (page, type) => page.evaluate((t) => window.got.filter((m) => m.type === t), type);
 const reply = (page, msg) => page.evaluate((m) => document.getElementById('f').contentWindow.postMessage(m, '*'), msg);
