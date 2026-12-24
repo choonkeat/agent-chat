@@ -4394,6 +4394,11 @@ function acFetch(trigger, query) {
     }
   }
 
+  if (starterMode) {
+    starterComplete(trigger, query);
+    return;
+  }
+
   var builtins = acBuiltinsFor(trigger, query);
   if (trigger === '/' && !acServerSlash) {
     // Nobody to ask: the built-ins are the whole list.
@@ -7020,8 +7025,16 @@ chatInput.addEventListener('keydown', function (e) {
 // To the host:   agent-chat-starter-ready, -height {height}, -send {text, files}
 // From the host: agent-chat-starter-sent (forget the draft),
 //                agent-chat-starter-failed {error} (unlock; text and files stay)
+// With `complete=1` the host also answers '/':
+// To the host:   agent-chat-starter-complete {id, trigger, query}, and -height
+//                carries {list}: the room the open list needs above the box
+// From the host: agent-chat-starter-completions {id, results | error},
+//                agent-chat-starter-completions-changed (ask again if open)
 var starterMode = window.parent !== window && !!parentBaseUrl
   && new URLSearchParams(window.location.search).get('starter') === '1';
+var starterCompletes = starterMode
+  && new URLSearchParams(window.location.search).get('complete') === '1';
+var starterCompleteId = 0;
 var starterSending = false;
 var starterNote = null;
 
@@ -7050,6 +7063,29 @@ function starterConnected() {
   postStarter({ type: 'agent-chat-starter-ready' });
 }
 
+// Never cached: the answer depends on what is picked on the host page. The
+// built-in reset commands are left out, as there is no context to reset yet.
+function starterComplete(trigger, query) {
+  acShowStatus('Loading\u2026');
+  postStarter({ type: 'agent-chat-starter-complete', id: ++starterCompleteId, trigger: trigger, query: query });
+}
+
+function starterCompletions(msg) {
+  if (msg.id !== starterCompleteId || acTriggerPos < 0) return; // out of date, or closed
+  if (msg.error) { acShowStatus('Error: ' + msg.error); return; }
+  var typed = chatInput.value.substring(acTriggerPos + 1, chatInput.selectionStart);
+  acShow(acNormalizeAll(msg.results || []), typed);
+}
+
+function postStarterHeight() {
+  var footer = document.getElementById('chat-footer').getBoundingClientRect();
+  var msg = { type: 'agent-chat-starter-height', height: Math.ceil(footer.height) };
+  if (starterCompletes) {
+    msg.list = acVisible ? Math.max(0, Math.ceil(footer.top - acDropdown.getBoundingClientRect().top)) : 0;
+  }
+  postStarter(msg);
+}
+
 function sendStarter(text, files) {
   if (starterSending || hasUploadsPending()) return;
   if (voiceMode) disableVoiceMode();
@@ -7067,7 +7103,14 @@ if (starterMode) {
   document.documentElement.classList.add('starter-mode');
   chatInput.placeholder = 'What do you want to work on?';
   fitInputHeight();
-  acTriggers = {}; // no agent to complete commands for, and no room for the list
+  // No agent to complete commands for, and no room for the list, unless the
+  // host offers both.
+  acTriggers = {};
+  if (starterCompletes) {
+    acTriggers['/'] = true;
+    acServerSlash = true; // the host answers a '/' anywhere in the text
+    document.documentElement.classList.add('starter-completes');
+  }
   starterNote = document.createElement('div');
   starterNote.id = 'starter-note';
   starterNote.setAttribute('role', 'status');
@@ -7082,11 +7125,17 @@ if (starterMode) {
     } else if (e.data.type === 'agent-chat-starter-sent') {
       chatInput.value = '';
       saveDraftNow();
+    } else if (e.data.type === 'agent-chat-starter-completions') {
+      starterCompletions(e.data);
+    } else if (e.data.type === 'agent-chat-starter-completions-changed') {
+      if (starterCompletes && acTriggerChar && acTriggerPos >= 0) {
+        starterComplete(acTriggerChar, chatInput.value.substring(acTriggerPos + 1, chatInput.selectionStart));
+      }
     }
   });
-  new ResizeObserver(function () {
-    postStarter({ type: 'agent-chat-starter-height', height: Math.ceil(starterFooter.getBoundingClientRect().height) });
-  }).observe(starterFooter);
+  var starterSizes = new ResizeObserver(postStarterHeight);
+  starterSizes.observe(starterFooter);
+  if (starterCompletes) starterSizes.observe(acDropdown);
 }
 
 // --- Startup ---

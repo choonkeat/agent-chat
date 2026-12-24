@@ -202,6 +202,55 @@ test.describe('starter mode', () => {
     await expect(f.locator('#chat-input')).toHaveValue('half a thought');
   });
 
+  // The host answers '/' with what is picked on its page; `results` is that.
+  async function answering(page, results) {
+    await page.evaluate((r) => {
+      window.results = r;
+      addEventListener('message', (e) => {
+        if (e.data.type !== 'agent-chat-starter-complete') return;
+        e.source.postMessage({ type: 'agent-chat-starter-completions', id: e.data.id, results: window.results }, '*');
+      });
+    }, results);
+  }
+  const values = (f) => f.locator('.ac-option').evaluateAll((l) => l.map((o) => o.dataset.value));
+  const lastHeight = async (page) => (await got(page, 'agent-chat-starter-height')).pop();
+
+  test("a host that completes is asked for '/' and told the room the list needs", async ({ page }) => {
+    const f = await openHost(page, server.url, 'starter=1&complete=1');
+    await expect.poll(() => got(page, 'agent-chat-starter-ready')).toHaveLength(1);
+    await answering(page, [{ v: 'deploy', h: 'ship it' }, { v: 'swe-swe:setup' }]);
+    const input = f.locator('#chat-input');
+    const closed = (await lastHeight(page)).height;
+    await input.pressSequentially('/');
+    await expect.poll(() => values(f)).toEqual(['deploy', 'swe-swe:setup']);
+    await expect.poll(async () => (await lastHeight(page)).list).toBeGreaterThan(40);
+    expect((await lastHeight(page)).height).toBe(closed);
+
+    // Another repo is picked while the list is open.
+    await page.evaluate(() => { window.results = [{ v: 'other' }]; });
+    await reply(page, { type: 'agent-chat-starter-completions-changed' });
+    await expect.poll(() => values(f)).toEqual(['other']);
+    // An answer to an older question changes nothing.
+    await reply(page, { type: 'agent-chat-starter-completions', id: 1, results: [{ v: 'late' }] });
+    await page.waitForTimeout(200);
+    expect(await values(f)).toEqual(['other']);
+
+    await input.press('Enter');
+    await expect(input).toHaveValue('/other');
+    await expect.poll(async () => (await lastHeight(page)).list).toBe(0);
+    expect(await got(page, 'agent-chat-starter-send')).toHaveLength(0);
+  });
+
+  test("a host that does not complete is not asked, and '/' is plain text", async ({ page }) => {
+    const f = await openHost(page, server.url, 'starter=1');
+    await expect.poll(() => got(page, 'agent-chat-starter-ready')).toHaveLength(1);
+    await f.locator('#chat-input').pressSequentially('/x @y');
+    await page.waitForTimeout(400);
+    await expect(f.locator('#autocomplete-dropdown')).toBeHidden();
+    expect(await got(page, 'agent-chat-starter-complete')).toHaveLength(0);
+    expect(await lastHeight(page)).not.toHaveProperty('list');
+  });
+
   test('without a host page the parameter does nothing', async ({ page }) => {
     await gotoRetry(page, server.url + '/?starter=1');
     await expect(page.locator('#messages')).toBeVisible();
