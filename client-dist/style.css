@@ -2005,6 +2005,10 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
 .starter-completes #chat-footer {
   background: transparent;
 }
+/* A full path is one long word, and the list is narrow on a phone. */
+.starter-completes .ac-option {
+  overflow-wrap: anywhere;
+}
 .starter-mode #btn-send.agent-busy {
   background: #2563eb;
 }

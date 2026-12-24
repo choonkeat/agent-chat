@@ -241,10 +241,39 @@ test.describe('starter mode', () => {
     expect(await got(page, 'agent-chat-starter-send')).toHaveLength(0);
   });
 
+  test("'@' is asked of the host; ':' is this server's own emoji list", async ({ page }) => {
+    const f = await openHost(page, server.url, 'starter=1&complete=1');
+    await expect.poll(() => got(page, 'agent-chat-starter-ready')).toHaveLength(1);
+    await answering(page, [{ v: '/repos/a/workspace/notes.md' }]);
+    const input = f.locator('#chat-input');
+    await input.pressSequentially('see @no');
+    await expect.poll(() => values(f)).toEqual(['/repos/a/workspace/notes.md']);
+    expect((await got(page, 'agent-chat-starter-complete')).pop()).toMatchObject({ trigger: '@', query: 'no' });
+    await input.press('Enter');
+    await expect(input).toHaveValue('see @/repos/a/workspace/notes.md');
+
+    const asked = (await got(page, 'agent-chat-starter-complete')).length;
+    await input.pressSequentially(' :rocket');
+    await expect.poll(() => values(f)).toContain('\u{1F680}');
+    await expect.poll(async () => (await lastHeight(page)).list).toBeGreaterThan(20);
+    // Another repo changes nothing about emoji.
+    await reply(page, { type: 'agent-chat-starter-completions-changed' });
+    await page.waitForTimeout(200);
+    expect(await values(f)).toContain('\u{1F680}');
+    expect(await got(page, 'agent-chat-starter-complete')).toHaveLength(asked);
+
+    // Straight from an emoji list to a command: the '/' is kept.
+    await page.evaluate(() => { window.results = [{ v: 'deploy' }]; });
+    await input.fill('/de');
+    await expect.poll(() => values(f)).toEqual(['deploy']);
+    await input.press('Enter');
+    await expect(input).toHaveValue('/deploy');
+  });
+
   test("a host that does not complete is not asked, and '/' is plain text", async ({ page }) => {
     const f = await openHost(page, server.url, 'starter=1');
     await expect.poll(() => got(page, 'agent-chat-starter-ready')).toHaveLength(1);
-    await f.locator('#chat-input').pressSequentially('/x @y');
+    await f.locator('#chat-input').pressSequentially('/x @y :sm');
     await page.waitForTimeout(400);
     await expect(f.locator('#autocomplete-dropdown')).toBeHidden();
     expect(await got(page, 'agent-chat-starter-complete')).toHaveLength(0);

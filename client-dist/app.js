@@ -4394,7 +4394,7 @@ function acFetch(trigger, query) {
     }
   }
 
-  if (starterMode) {
+  if (starterMode && STARTER_HOST_TRIGGERS.indexOf(trigger) >= 0) {
     starterComplete(trigger, query);
     return;
   }
@@ -7025,7 +7025,8 @@ chatInput.addEventListener('keydown', function (e) {
 // To the host:   agent-chat-starter-ready, -height {height}, -send {text, files}
 // From the host: agent-chat-starter-sent (forget the draft),
 //                agent-chat-starter-failed {error} (unlock; text and files stay)
-// With `complete=1` the host also answers '/':
+// With `complete=1` the host also answers '/' and '@', which depend on what is
+// picked on its page (':' is the same everywhere, so this server answers it):
 // To the host:   agent-chat-starter-complete {id, trigger, query}, and -height
 //                carries {list}: the room the open list needs above the box
 // From the host: agent-chat-starter-completions {id, results | error},
@@ -7034,6 +7035,7 @@ var starterMode = window.parent !== window && !!parentBaseUrl
   && new URLSearchParams(window.location.search).get('starter') === '1';
 var starterCompletes = starterMode
   && new URLSearchParams(window.location.search).get('complete') === '1';
+var STARTER_HOST_TRIGGERS = ['/', '@'];
 var starterCompleteId = 0;
 var starterSending = false;
 var starterNote = null;
@@ -7071,7 +7073,8 @@ function starterComplete(trigger, query) {
 }
 
 function starterCompletions(msg) {
-  if (msg.id !== starterCompleteId || acTriggerPos < 0) return; // out of date, or closed
+  if (msg.id !== starterCompleteId || STARTER_HOST_TRIGGERS.indexOf(acTriggerChar) < 0) return; // out of date, or closed
+  acCache = null; // an emoji list's, which drops the trigger character
   if (msg.error) { acShowStatus('Error: ' + msg.error); return; }
   var typed = chatInput.value.substring(acTriggerPos + 1, chatInput.selectionStart);
   acShow(acNormalizeAll(msg.results || []), typed);
@@ -7107,7 +7110,7 @@ if (starterMode) {
   // host offers both.
   acTriggers = {};
   if (starterCompletes) {
-    acTriggers['/'] = true;
+    [':'].concat(STARTER_HOST_TRIGGERS).forEach(function (t) { acTriggers[t] = true; });
     acServerSlash = true; // the host answers a '/' anywhere in the text
     document.documentElement.classList.add('starter-completes');
   }
@@ -7128,7 +7131,7 @@ if (starterMode) {
     } else if (e.data.type === 'agent-chat-starter-completions') {
       starterCompletions(e.data);
     } else if (e.data.type === 'agent-chat-starter-completions-changed') {
-      if (starterCompletes && acTriggerChar && acTriggerPos >= 0) {
+      if (starterCompletes && STARTER_HOST_TRIGGERS.indexOf(acTriggerChar) >= 0) {
         starterComplete(acTriggerChar, chatInput.value.substring(acTriggerPos + 1, chatInput.selectionStart));
       }
     }
