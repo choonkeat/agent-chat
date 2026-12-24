@@ -10,61 +10,27 @@ import (
 
 // withWorkspacePathRoot points the annotator at a throwaway workspace for the
 // duration of one test. Empty root is the feature-off default, so every test
-// that does not call this sees no annotation at all. The enabled latch is
-// restored too, since it is process-wide.
+// that does not call this sees no annotation at all.
 func withWorkspacePathRoot(t *testing.T, root string) {
 	t.Helper()
-	prevRoot, prevOn := workspacePathRoot, workspacePathsEnabled.Load()
+	prevRoot := workspacePathRoot
 	workspacePathRoot = root
-	workspacePathsEnabled.Store(false)
-	t.Cleanup(func() {
-		workspacePathRoot = prevRoot
-		workspacePathsEnabled.Store(prevOn)
-	})
+	t.Cleanup(func() { workspacePathRoot = prevRoot })
 }
 
-// A browser that arrived with files_url is what turns the feature on. Nothing
-// is annotated before that: standalone agent-chat has no Files pane, so an
-// autolink would point nowhere and the extractor never runs.
-func TestFilePathsOffUntilABrowserWithFilesUrlConnects(t *testing.T) {
+// A session often starts working before anyone opens its page (one created by
+// another session always does). Nothing goes back over older bubbles, so the
+// very first one must carry its paths with no browser ever having connected.
+func TestFilePathsAnnotatedBeforeAnyBrowserConnects(t *testing.T) {
 	root := newPathsWorkspace(t)
 	withWorkspacePathRoot(t, root)
 
 	eb := NewEventBus()
-	eb.Publish(Event{Type: "agentMessage", Text: "before: client-dist/app.js"})
-	if got := eb.EventsSince(0)[0].FilePaths; len(got) != 0 {
-		t.Errorf("FilePaths = %v, want none before EnableFilePaths", paths(got))
-	}
+	eb.Publish(Event{Type: "agentMessage", Text: "first: client-dist/app.js"})
 
-	eb.EnableFilePaths()
-	eb.Publish(Event{Type: "agentMessage", Text: "after: client-dist/app.js"})
-
-	events := eb.EventsSince(0)
-	if len(events) != 2 {
-		t.Fatalf("got %d events, want 2", len(events))
-	}
-	// Forward-looking only: the earlier bubble is left exactly as it was.
-	if got := events[0].FilePaths; len(got) != 0 {
-		t.Errorf("earlier bubble was back-filled with %v, want left alone", paths(got))
-	}
 	want := []string{"client-dist/app.js"}
-	if got := paths(events[1].FilePaths); strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Errorf("later bubble FilePaths = %v, want %v", got, want)
-	}
-}
-
-func TestEnableFilePathsNoOpWithoutRoot(t *testing.T) {
-	withWorkspacePathRoot(t, "")
-
-	eb := NewEventBus()
-	eb.EnableFilePaths()
-	eb.Publish(Event{Type: "agentMessage", Text: "see client-dist/app.js"})
-
-	if got := eb.EventsSince(0)[0].FilePaths; len(got) != 0 {
-		t.Errorf("FilePaths = %v, want none when the root is unset", paths(got))
-	}
-	if workspacePathsEnabled.Load() {
-		t.Error("EnableFilePaths latched on with no workspace root")
+	if got := paths(eb.EventsSince(0)[0].FilePaths); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("first bubble FilePaths = %v, want %v", got, want)
 	}
 }
 
@@ -73,7 +39,6 @@ func TestPublishAnnotatesFilePaths(t *testing.T) {
 	withWorkspacePathRoot(t, root)
 
 	eb := NewEventBus()
-	eb.EnableFilePaths()
 	eb.Publish(Event{Type: "agentMessage", Text: "the rule is in client-dist/app.js next to docs/adr"})
 
 	events := eb.EventsSince(0)
@@ -114,7 +79,6 @@ func TestFilePathsNeverReachTheEventLog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventBusWithLog: %v", err)
 	}
-	eb.EnableFilePaths()
 	eb.Publish(Event{Type: "agentMessage", Text: "see client-dist/app.js"})
 	eb.LogUserMessage("also @Makefile", nil)
 	eb.Close()
@@ -142,7 +106,6 @@ func TestLogUserMessageAnnotatesFilePaths(t *testing.T) {
 	withWorkspacePathRoot(t, root)
 
 	eb := NewEventBus()
-	eb.EnableFilePaths()
 	eb.LogUserMessage("look at @Makefile please", nil)
 
 	// LogUserMessage appends without a Seq, so EventsSince(0) skips it —
@@ -170,18 +133,14 @@ func TestRestoredHistoryIsNotAnnotated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventBusWithLog: %v", err)
 	}
-	first.EnableFilePaths()
 	first.Publish(Event{Type: "agentMessage", Text: "before the restart: client-dist/style.css"})
 	first.Close()
 
-	// Fresh process: the latch starts off again, and a browser reconnects.
-	withWorkspacePathRoot(t, root)
 	second, err := NewEventBusWithLog(logPath)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer second.Close()
-	second.EnableFilePaths()
 	second.Publish(Event{Type: "agentMessage", Text: "after the restart: client-dist/app.js"})
 
 	events := second.EventsSince(0)
@@ -205,7 +164,6 @@ func TestFilePathsComputedAtWriteNotAtRead(t *testing.T) {
 	withWorkspacePathRoot(t, root)
 
 	eb := NewEventBus()
-	eb.EnableFilePaths()
 	eb.Publish(Event{Type: "agentMessage", Text: "see docs/later.md"})
 
 	if got := eb.EventsSince(0)[0].FilePaths; len(got) != 0 {

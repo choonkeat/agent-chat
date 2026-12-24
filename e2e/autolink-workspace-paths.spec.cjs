@@ -65,6 +65,15 @@ function startServer() {
   });
 }
 
+// Waits for the exit: the next server binds the same port.
+async function stopServer(server) {
+  if (!server?.proc) return;
+  const gone = new Promise((resolve) => server.proc.once('exit', resolve));
+  server.proc.kill('SIGTERM');
+  await gone;
+  fs.rmSync(server.dir, { recursive: true, force: true });
+}
+
 // send_progress publishes an agent bubble without blocking on a reply, which is
 // what makes it usable as a test injector.
 async function pushAgentBubble(baseUrl, text) {
@@ -115,6 +124,21 @@ test.describe('bare workspace paths -> Files-pane links', () => {
   });
 
   // --- full stack ---
+
+  // Restarts the server so that no page has ever connected to it, whatever
+  // ran before.
+  test('a bubble sent before anyone opens the page is linked', async ({ page }) => {
+    await stopServer(server);
+    server = await startServer();
+    await pushAgentBubble(server.url, 'sent early: client-dist/app.js');
+
+    await gotoRetry(page, `${server.url}?files_url=${encodeURIComponent(FILES_BASE)}`);
+    const bubble = page.locator('.bubble.agent', { hasText: 'sent early' });
+    await expect(bubble).toHaveCount(1, { timeout: 5000 });
+    const link = bubble.locator('a[data-files-path]');
+    await expect(link).toHaveCount(1);
+    await expect(link).toHaveAttribute('data-files-path', 'client-dist/app.js');
+  });
 
   test('an agent bubble mentioning a real path renders one Files-pane link', async ({ page }) => {
     await gotoRetry(page, `${server.url}?files_url=${encodeURIComponent(FILES_BASE)}`);

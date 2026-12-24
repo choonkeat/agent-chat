@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync/atomic"
 )
 
 // FilePath is one run of text that names a file or directory really existing
@@ -27,23 +26,23 @@ type FilePath struct {
 // when the working directory cannot be resolved.
 var workspacePathRoot string
 
-// workspacePathsEnabled is off until a browser proves there is somewhere for a
-// link to go, by connecting with files=1 (which it sends only when the embedder
-// gave it files_url). Standalone agent-chat therefore never runs the extractor
-// at all: with no Files pane, an autolink would point nowhere.
-//
-// Set by EventBus.EnableFilePaths, which documents the latching rule and why
-// bubbles written before the switch are left alone.
-var workspacePathsEnabled atomic.Bool
-
 // annotateFilePaths returns event with FilePaths filled in from its Text.
 //
 // It is deliberately called on the copy kept in the in-memory event log and
 // broadcast to browsers, never on the copy handed to writeToLog: the JSONL
 // archive records what was said, and a stored answer would be wrong the moment
 // a file moved.
+//
+// It runs from the very first bubble, whether or not a browser has connected:
+// nothing goes back over older bubbles, and a session often starts working
+// before anyone opens its page. Without a Files pane the client ignores the
+// result, and the cost is a few stats at most (see workspacePathCandidateCap).
+//
+// History restored from the JSONL after a restart is not annotated, so those
+// bubbles stay plain text: the accepted cost of never re-deriving an answer at
+// read time.
 func annotateFilePaths(event Event) Event {
-	if !workspacePathsEnabled.Load() || workspacePathRoot == "" || event.Text == "" {
+	if workspacePathRoot == "" || event.Text == "" {
 		return event
 	}
 	event.FilePaths = extractWorkspacePaths(event.Text, workspacePathRoot)
