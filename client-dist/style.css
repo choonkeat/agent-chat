@@ -1995,6 +1995,20 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
 .starter-mode #chat {
   justify-content: flex-start;
 }
+/* The host makes the frame taller while the list is open: the box stays at the
+   bottom and the list has the new room above it. */
+.starter-completes #chat {
+  justify-content: flex-end;
+}
+/* See-through, so that only the list itself covers the host's page. */
+.starter-completes body,
+.starter-completes #chat-footer {
+  background: transparent;
+}
+/* A full path is one long word, and the list is narrow on a phone. */
+.starter-completes .ac-option {
+  overflow-wrap: anywhere;
+}
 .starter-mode #btn-send.agent-busy {
   background: #2563eb;
 }

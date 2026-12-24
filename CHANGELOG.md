@@ -2,6 +2,13 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## Unreleased
+
+### Changes
+- **`/`, `@` and `:` lists in the swe-swe homepage text box.** Before any
+  session is running, `/` lists the commands and `@` the files of the repo
+  picked there, and `:` lists emoji. Needs a swe-swe that supports it.
+
 ## [0.26.0] — 2026-12-24
 
 ### Changes
