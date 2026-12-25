@@ -1,5 +1,6 @@
 // @ts-check
-// "from Ann's machine" above a message typed on a teammate's machine.
+// The machine's name above a message typed on a teammate's machine, for a
+// swe-swe that does not pass on usernames (those: people.spec.cjs).
 //
 // swe-swe's server is played by a WebSocket client with the header it sets
 // (sender.go); the page itself is a browser on the session's own machine.
@@ -99,7 +100,7 @@ for (const [size, viewport] of Object.entries({
     try {
       const textarea = await ready(page, server.url);
       const bubble = (text) => page.locator('.bubble.user', { hasText: text });
-      const label = (text) => bubble(text).locator('.bubble-from');
+      const label = (text) => bubble(text).locator('.from-name');
 
       // A page cannot name itself.
       await page.evaluate((u) => new Promise((done) => {
@@ -124,10 +125,10 @@ for (const [size, viewport] of Object.entries({
       await expect(bubble('typed here')).toBeVisible();
 
       const check = async () => {
-        await expect(label('ok')).toHaveText("from Ann's machine");
-        await expect(label('signup')).toHaveText("from Ann's machine"); // not the later name
-        await expect(label('renamed')).toHaveText('from ' + LONG);
-        await expect(label('markup')).toHaveText('from <b>Ben</b>');
+        await expect(label('ok')).toHaveText("Ann's machine");
+        await expect(label('signup')).toHaveCount(0); // same run as 'ok'
+        await expect(label('renamed')).toHaveText(LONG);
+        await expect(label('markup')).toHaveText('<b>Ben</b>');
         await expect(label('typed here')).toHaveCount(0);
         for (const text of ['ok', 'renamed']) {
           const l = await label(text).boundingBox();
@@ -135,7 +136,7 @@ for (const [size, viewport] of Object.entries({
           expect(l.y + l.height).toBeLessThanOrEqual(b.y + 1);
           expect(l.height).toBeLessThan(20); // one line
           expect(l.x).toBeGreaterThanOrEqual(0);
-          expect(Math.abs(l.x + l.width - b.x - b.width)).toBeLessThan(2);
+          expect(l.x - b.x).toBeLessThan(20);
         }
         const cut = await label('renamed').evaluate((e) => e.scrollWidth > e.clientWidth);
         expect(cut).toBe(size === 'phone');

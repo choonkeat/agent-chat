@@ -2,6 +2,17 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [0.28.0] — unreleased
+
+### Changes
+- **A shared swe-swe chat shows who is who**: teammates on the left, each with
+  their username and icon, and the agent with its logo (needs a newer swe-swe).
+- **A name change** during a shared chat gets its own line, "User4821 is now
+  Ann", in the chat and the saved log.
+- **"Ann is typing"** appears above the text box in a shared chat.
+- **Saved chat logs** show the same names, and the agent's real name instead of
+  always "claude" (needs a newer swe-swe).
+
 ## [0.27.0] — 2026-12-25
 
 ### Changes

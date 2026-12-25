@@ -884,7 +884,7 @@ func registerTools(server *mcp.Server, bus *EventBus) {
 		}
 
 		events := bus.History()
-		mdPath, warnings, err := runChatMarkdownExport(rootDir, slug, events, "claude", version+" ("+commit+")", mode, time.Now())
+		mdPath, warnings, err := runChatMarkdownExport(rootDir, slug, events, chatAgent(), version+" ("+commit+")", mode, time.Now())
 		if err != nil {
 			return nil, nil, err
 		}

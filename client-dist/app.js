@@ -1333,19 +1333,6 @@ function sendUnsend(messageId) {
   if (bubble) bubble.remove();
 }
 
-// Whose machine a message was typed on, on one line above its bubble. Only the
-// server knows (sender.go), so a bubble drawn on the way out gets it with the
-// echo. It lives inside the bubble to move, dim and leave with it.
-function labelSender(bubble, from) {
-  if (!from) return;
-  var el = document.createElement('div');
-  el.className = 'bubble-from';
-  el.textContent = 'from ' + from;
-  el.title = from;
-  bubble.classList.add('has-from');
-  bubble.insertBefore(el, bubble.firstChild);
-}
-
 function addAgentMessage(text, files, extraClass, timestamp, seq, forkable, filePaths) {
   if (text || (files && files.length > 0)) {
     addBubble(text, 'agent', files, extraClass, timestamp, undefined, seq, forkable, filePaths);
@@ -3276,8 +3263,15 @@ function markMessagesRead(ids) {
     // interrupting next time it opens.
     if (openBubbleMenu && bubble.contains(openBubbleMenu.ownerBtn)) closeBubbleMenu();
     if (loader && bubble.compareDocumentPosition(loader) & Node.DOCUMENT_POSITION_PRECEDING) {
-      // bubble currently sits after the loader; move it above.
+      // bubble currently sits after the loader; move it above, with the
+      // name change that follows it.
+      var after = bubble.nextElementSibling;
       messages.insertBefore(bubble, loader);
+      while (after && after.classList.contains('renamed')) {
+        var line = after;
+        after = after.nextElementSibling;
+        messages.insertBefore(line, loader);
+      }
     }
   }
 }
@@ -3388,6 +3382,7 @@ function routeClearContext(m) {
 /** The box holds nothing and takes nothing while a message is in flight. Only
     the path that was typed into has a box to lock. */
 function lockInput(m) {
+  stopTyping();
   if (!SEND_SOURCES[m.source].locksInput) return;
   // readOnly, not disabled: keeps focus and the mobile keyboard up.
   chatInput.focus();
@@ -3470,7 +3465,7 @@ function adoptUnsentBubble(displayText, data) {
   // the same way a server-drawn bubble does.
   div.dataset.msgId = data.id;
   div.dataset.sentAt = String(data.ts || Date.now());
-  labelSender(div, data.from);
+  signBubble(div, data);
   // The optimistic bubble already drew one when it was added.
   if (!div.querySelector('.bubble-pending-menu')) {
     div.appendChild(makeOverflowButton('bubble-pending-menu'));
@@ -3717,6 +3712,7 @@ function clearRouteText(text, isInterrupt) {
 function maybeHandleClearPrefix(rawText, files) {
   var cmd = resetCommandOf(rawText);
   if (!cmd) return false;
+  stopTyping();
   var isCompact = isCompactCommand(rawText);
   var instruction = clearInstruction(rawText);
   files = files || [];
@@ -4147,7 +4143,7 @@ var acHistory = false;
 // The user's own messages on the page, newest first, each listed once (at its
 // most recent use). Read from the bubbles, which hold the text as it was sent.
 function acHistoryItems() {
-  var bubbles = document.querySelectorAll('.bubble.user[data-md]');
+  var bubbles = document.querySelectorAll('.bubble.user[data-md]:not(.mate)');
   var seen = {};
   var out = [];
   for (var i = bubbles.length - 1; i >= 0; i--) {
@@ -5866,6 +5862,9 @@ function replayHistory(history) {
   for (var i = 0; i < history.length; i++) {
     var event = history[i];
     switch (event.type) {
+      case 'profile':
+        rememberPerson(event.profile, event.was);
+        break;
       case 'agentMessage':
         if (event.text || (event.files && event.files.length > 0)) {
           addBubble(event.text, 'agent', event.files, null, event.ts, undefined, event.seq, isForkableTool(event.agent_tool_name), event.file_paths);
@@ -5901,7 +5900,7 @@ function replayHistory(history) {
           // proven-read message renders as a plain bubble, matching what every
           // other tab is showing.
           var stillPending = event.id && !readIds[event.id];
-          labelSender(addBubble(displayText, 'user', event.files, isVoiceMsg ? 'voice' : null, event.ts, stillPending ? event.id : undefined, undefined, undefined, event.file_paths), event.from);
+          signBubble(addBubble(displayText, 'user', event.files, isVoiceMsg ? 'voice' : null, event.ts, stillPending ? event.id : undefined, undefined, undefined, event.file_paths), event);
           // Handed over but never proven: same pending bubble, no Delete.
           if (stillPending && consumedIds[event.id]) {
             markMessagesHandedOver([event.id]);
@@ -5975,6 +5974,9 @@ function connect() {
     console.log('[' + ts() + '] WebSocket onopen');
     setStatus('connected');
     ws._opened = true;
+    sendMe();
+    typingSaidAt = 0;
+    forgetTypists();
     backoffDelay = BACKOFF_INITIAL;
     outageStart = null;
     if (!motdShown && window.parent !== window) {
@@ -5993,7 +5995,21 @@ function connect() {
     }
 
     switch (data.type) {
+      case 'shared':
+        setSharedChat();
+        break;
+
+      case 'profile':
+        rememberPerson(data.profile, data.was);
+        break;
+
+      case 'typing':
+        handleTyping(data);
+        break;
+
       case 'connected':
+        amTeammate = !!data.teammate;
+        if (data.shared) setSharedChat();
         console.log('[' + ts() + '] Connected event received');
         setStatus('connected');
         var isReconnect = hasConnectedBefore;
@@ -6083,6 +6099,7 @@ function connect() {
 
       case 'userMessage':
         // Server broadcast of a user message — display the bubble now.
+        forgetTypist(typistKey(data.from_id, data.from));
         // Freeze any active quick replies (unchosen ones stay in log).
         // The chip's words are the instruction; a reset command in front of
         // them is not part of what was chosen.
@@ -6104,7 +6121,7 @@ function connect() {
           // draw. Pass the id otherwise, so addBubble marks the bubble pending
           // until userMessagesConsumed clears it.
           if (!adoptUnsentBubble(displayText, data)) {
-            labelSender(addBubble(displayText, 'user', data.files, isVoiceMsg ? 'voice' : null, data.ts, data.id, undefined, undefined, data.file_paths), data.from);
+            signBubble(addBubble(displayText, 'user', data.files, isVoiceMsg ? 'voice' : null, data.ts, data.id, undefined, undefined, data.file_paths), data);
           }
         }
         // Unlock the box now that our message is confirmed. Never empty it:
@@ -6307,6 +6324,20 @@ function dehrefFileLinks(root) {
 }
 
 // Strip the interactive controls a static export can't drive.
+// The look of a shared chat (style.css, "People in a shared chat") for the
+// export's fixed dark colours.
+var SHARED_EXPORT_CSS = '.chat.shared{padding:0 36px;}'
+  + '.renamed{align-self:center;color:#999;font-size:0.72rem;padding:0.5rem;text-align:center;overflow-wrap:anywhere;}'
+  + '.shared .bubble.named{margin-top:1.6rem;}'
+  + '.shared .bubble.run-first:not(.named){margin-top:0.7rem;}'
+  + '.shared .bubble.user.mate{align-self:flex-start;background:#1e3a5f;color:#e0edff;border-bottom-right-radius:12px;border-bottom-left-radius:3px;}'
+  + '.bubble.user.mate .bubble-menu-btn{left:auto;right:-32px;}'
+  + '.from-name{position:absolute;left:12px;bottom:100%;padding-bottom:3px;white-space:nowrap;color:#999;font-size:0.72rem;line-height:1.4;}'
+  + '.avatar{position:absolute;bottom:0;left:-36px;width:28px;height:28px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;}'
+  + '.bubble.user:not(.mate)>.avatar{left:auto;right:-36px;}'
+  + '.avatar img{width:100%;height:100%;object-fit:cover;}.avatar.logo{background:#fff;}.avatar.logo img{width:17px;height:17px;object-fit:contain;}'
+  + '.avatar.emoji{background:#374151;font-size:16px;}';
+
 function stripLiveControls(root) {
   var btns = root.querySelectorAll('.bubble-menu-btn, .bubble-pending-menu');
   for (var i = 0; i < btns.length; i++) btns[i].remove();
@@ -6322,11 +6353,27 @@ async function buildExportHtml(opts) {
 
   for (var i = 0; i < children.length; i++) {
     var b = children[i];
-    if (b.id === 'loading-bubble') continue;
+    if (b.id === 'loading-bubble') {
+      // Its icon belongs to the run of agent messages it ends.
+      var icon = b.querySelector('.avatar');
+      var prior = b.previousElementSibling;
+      if (icon && prior && prior.classList.contains('agent')) {
+        items.push(items.pop().replace(/<\/div>$/, icon.outerHTML + '</div>'));
+      }
+      continue;
+    }
 
     // Elapsed time labels
     if (b.classList.contains('elapsed-time')) {
       items.push('<div class="elapsed-time">' + b.textContent + '</div>');
+      continue;
+    }
+
+    if (b.classList.contains('renamed')) {
+      var renamed = document.createElement('div');
+      renamed.className = 'renamed';
+      renamed.textContent = b.textContent;
+      items.push(renamed.outerHTML);
       continue;
     }
 
@@ -6355,7 +6402,7 @@ async function buildExportHtml(opts) {
     // sent rather than the rendered text. innerHTML alone would drop the
     // clone's dataset, so it is re-emitted as an attribute here.
     var md = b.dataset.md || '';
-    items.push('<div class="bubble ' + role + voice + (b.classList.contains('has-from') ? ' has-from' : '') + '"'
+    items.push('<div class="bubble ' + role + voice + ['mate', 'named', 'run-first', 'run-last'].filter(function (c) { return b.classList.contains(c); }).map(function (c) { return ' ' + c; }).join('') + '"'
       + (md ? ' data-md="' + escapeAttr(md) + '"' : '') + '>'
       + bubbleClone.innerHTML + '</div>');
   }
@@ -6367,8 +6414,7 @@ async function buildExportHtml(opts) {
     + '.bubble.agent{align-self:flex-start;background:#16213e;color:#e0e0e0;border-bottom-left-radius:3px;position:relative;}'
     + '.bubble.user{align-self:flex-end;background:#2563eb;color:#fff;border-bottom-right-radius:3px;position:relative;}'
     + '.bubble.user.voice{background:#7c3aed;}'
-    + '.bubble.has-from{margin-top:1.1rem;}'
-    + '.bubble-from{position:absolute;right:0;bottom:100%;max-width:min(80vw,640px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#999;font-size:0.7rem;line-height:1.4;}'
+    + (sharedChat ? SHARED_EXPORT_CSS : '')
     + '.bubble.agent.voice{background:#1e293b;border-left:3px solid #7c3aed;}'
     + '.bubble.system{align-self:center;color:#666;font-size:0.75rem;position:relative;}'
     + '.system-collapse-counter{align-self:center;color:#666;font-size:0.65rem;padding:0.15rem 0.5rem;opacity:0.5;}'
@@ -6404,7 +6450,7 @@ async function buildExportHtml(opts) {
     + '#copy-toast{position:fixed;left:50%;bottom:32px;transform:translate(-50%,8px);padding:0.45rem 0.9rem;border-radius:16px;background:#16213e;border:1px solid rgba(255,255,255,0.12);color:#e0e0e0;font-size:0.8rem;box-shadow:0 8px 24px rgba(0,0,0,0.5);opacity:0;pointer-events:none;transition:opacity 0.15s,transform 0.15s;z-index:1100;}'
     + '#copy-toast.show{opacity:1;transform:translate(-50%,0);}'
     + '#copy-toast.failed{color:#fca5a5;border-color:#fca5a5;}'
-    + '</style></head><body><div class="chat">'
+    + '</style></head><body><div class="chat' + (sharedChat ? ' shared' : '') + '">'
     + items.join('\n')
     + '</div><script>'
     + '(function(){'
@@ -7156,6 +7202,281 @@ if (starterMode) {
   starterSizes.observe(starterFooter);
   if (starterCompletes) starterSizes.observe(acDropdown);
 }
+
+// --- People in a shared chat ---
+//
+// Once a teammate's machine has joined (profile.go), the chat shows who is who:
+// your messages on the right, everyone else's and the agent's on the left, the
+// name above the first of a run of messages and a round icon by the last. A
+// chat nobody else is in looks as it always did.
+//
+// Name, icon and side are put on the plain bubbles afterwards by
+// arrangePeople(), which runs after every change to the message list.
+
+var sharedChat = false;
+var amTeammate = false; // this page is on another machine than the session
+var people = {};        // profile id -> {id, name, icon, machine}, from the server
+var ME_KEY = 'agent-chat-profile';
+var me = readMe();      // {id, name, icon} as the page around us says
+
+function readMe() {
+  try {
+    var p = JSON.parse(localStorage.getItem(ME_KEY));
+    return p && p.id && p.name ? p : null;
+  } catch (e) { return null; }
+}
+
+function sendMe() {
+  if (!me || !activeWs || activeWs.readyState !== WebSocket.OPEN) return;
+  activeWs.send(JSON.stringify({ type: 'profile', id: me.id, name: me.name, icon: me.icon || '' }));
+}
+
+// The embedding page owns the profile: we ask once, it answers, and answers
+// again whenever the person edits it. Kept, for the chat opened in a tab of its
+// own, where there is nobody to ask.
+window.addEventListener('message', function (e) {
+  if (window.parent === window || e.source !== window.parent || !e.data || e.data.type !== 'agent-chat-profile') return;
+  try { if (e.origin !== new URL(parentBaseUrl).origin) return; } catch (_) { return; }
+  var p = e.data.profile;
+  if (!p || typeof p.id !== 'string' || typeof p.name !== 'string' || !p.id || !p.name) return;
+  me = { id: p.id, name: p.name, icon: typeof p.icon === 'string' ? p.icon : '' };
+  try { localStorage.setItem(ME_KEY, JSON.stringify(me)); } catch (_) { /* private mode */ }
+  sendMe();
+  arrangePeople();
+});
+
+function tellParent(type) {
+  if (window.parent === window || !parentBaseUrl) return;
+  try { window.parent.postMessage({ type: type }, new URL(parentBaseUrl).origin); } catch (_) { /* no parent_url */ }
+}
+
+function setSharedChat() {
+  if (sharedChat) return;
+  sharedChat = true;
+  messages.classList.add('shared');
+  typingLine.hidden = false;
+  tellParent('agent-chat-shared');
+  arrangePeople();
+}
+
+function rememberPerson(p, was) {
+  if (!p || !p.id) return;
+  people[p.id] = p;
+  if (was) {
+    var line = document.createElement('div');
+    line.className = 'renamed';
+    line.textContent = was + ' is now ' + p.name;
+    // After the messages it came after, also when those still wait to be read.
+    if (messages.querySelector('.bubble.user.pending-agent')) appendAfterLoader(line);
+    else appendMessage(line);
+  }
+  arrangePeople();
+}
+
+/** Is this somebody this browser speaks for? The same id, or the same username
+    on the same machine: one person's laptop and phone. */
+function isMe(id, name, machine) {
+  if (!me) return !amTeammate && !machine;
+  if (id && id === me.id) return true;
+  var mine = amTeammate ? (people[me.id] || {}).machine : '';
+  return !!id && name === me.name && mine !== undefined && (machine || '') === mine;
+}
+
+/** Note on a user bubble who wrote it. */
+function signBubble(bubble, event) {
+  if (!bubble) return;
+  bubble.dataset.from = event.from || '';
+  bubble.dataset.fromId = event.from_id || '';
+  if (event.from) setSharedChat();
+}
+
+/** Who a bubble is from: {key, side, name, icon, agent}. */
+function speakerOf(bubble) {
+  if (!bubble.classList.contains('user')) {
+    var known = agentIdentity();
+    return { key: 'agent', side: 'agent', name: known.name, logo: known.logo, agent: true };
+  }
+  var id = bubble.dataset.fromId;
+  var from = bubble.dataset.from;
+  var p = people[id] || {};
+  // Not back from the server yet, so typed right here.
+  if (id === undefined) { id = me ? me.id : ''; p = me || {}; }
+  var name = from || p.name || '';
+  var mine;
+  if (!me && amTeammate) mine = true; // an older swe-swe: we cannot tell, so as before
+  else if (id) mine = bubble.dataset.fromId === undefined || isMe(id, p.name, p.machine);
+  else mine = !from && !amTeammate;
+  if (mine && me) p = me;
+  return {
+    // A new name starts a new run, or it would hide under the old one.
+    key: mine ? 'me' : JSON.stringify([id, name]),
+    side: mine ? 'mine' : 'mate',
+    name: mine && (me || !from) ? '' : name,
+    initial: name || (mine && me ? me.name : ''),
+    icon: p.icon || '',
+    id: id || from,
+  };
+}
+
+function agentIdentity() {
+  var bin = typeof CHAT_AGENT === 'string' ? CHAT_AGENT.toLowerCase() : '';
+  var known = typeof AGENT_LOGOS !== 'undefined' && AGENT_LOGOS[bin];
+  if (known) return known;
+  return { name: bin ? bin.charAt(0).toUpperCase() + bin.slice(1) : 'Agent', logo: '' };
+}
+
+var LETTER_COLORS = ['#0f766e', '#2f6f3e', '#b45309', '#be185d', '#7c3aed', '#475569'];
+function letterColor(id) {
+  var h = 0;
+  for (var i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return LETTER_COLORS[h % LETTER_COLORS.length];
+}
+
+function drawAvatar(who) {
+  var el = document.createElement('div');
+  el.className = 'avatar';
+  el.setAttribute('aria-hidden', 'true'); // the name says it
+  var picture = who.agent ? who.logo : (/^data:image\//.test(who.icon) ? who.icon : '');
+  if (picture) {
+    var img = document.createElement('img');
+    img.alt = '';
+    img.src = picture;
+    el.appendChild(img);
+    // Aider's logo fills its square; the others are drawn on white.
+    if (who.agent) el.classList.add(/^data:image\/svg/.test(picture) ? 'logo' : 'photo');
+  } else if (who.agent) {
+    el.classList.add('emoji');
+    el.textContent = '\ud83e\udd16';
+  } else if (who.icon && who.icon.charAt(0) !== '#') {
+    el.classList.add('emoji');
+    el.textContent = who.icon;
+  } else {
+    el.style.background = who.icon || letterColor(who.id || '');
+    el.textContent = (Array.from(who.initial || '')[0] || '?').toUpperCase();
+  }
+  return el;
+}
+
+/** Put names, icons and sides on the bubbles. Cheap to repeat: a bubble whose
+    place in its run and whose writer are unchanged is left alone. */
+function arrangePeople() {
+  if (!sharedChat) return;
+  var bubbles = [];
+  for (var el = messages.firstElementChild; el; el = el.nextElementSibling) {
+    if (el.classList.contains('renamed')) bubbles.push(null);
+    if (!el.classList.contains('bubble')) continue;
+    // A line between two messages ends the run.
+    bubbles.push(el.classList.contains('system') ? null : { el: el, who: speakerOf(el) });
+  }
+  var changed = false;
+  bubbles.forEach(function (b, i) {
+    if (!b) return;
+    var prev = bubbles[i - 1], next = bubbles[i + 1];
+    var first = !prev || prev.who.key !== b.who.key;
+    var last = !next || next.who.key !== b.who.key;
+    var look = JSON.stringify([b.who, first, last]);
+    if (b.el._look === look) return;
+    b.el._look = look;
+    changed = true;
+    ['from-name', 'avatar'].forEach(function (c) {
+      var old = b.el.querySelector(':scope > .' + c);
+      if (old) old.remove();
+    });
+    b.el.classList.toggle('mate', b.who.side === 'mate');
+    b.el.classList.toggle('run-first', first);
+    b.el.classList.toggle('run-last', last);
+    if (first && b.who.name) {
+      var name = document.createElement('div');
+      name.className = 'from-name';
+      name.textContent = name.title = b.who.name;
+      b.el.insertBefore(name, b.el.firstChild);
+    }
+    b.el.classList.toggle('named', first && !!b.who.name);
+    if (last) b.el.appendChild(drawAvatar(b.who));
+  });
+  if (changed) scrollToBottom(false);
+}
+new MutationObserver(arrangePeople).observe(messages, { childList: true });
+
+// --- "Ann is typing" ---
+//
+// Only the fact is sent, never the words. We say so every few seconds while
+// keys are being pressed, and take it back when the box is emptied or sent, or
+// after a pause.
+
+var TYPING_REPEAT_MS = 3000;
+var TYPING_PAUSE_MS = 6000;
+var TYPING_FORGET_MS = 10000; // in case the "stopped" never arrives
+
+var typingLine = document.createElement('div');
+typingLine.id = 'typing-line';
+typingLine.setAttribute('aria-live', 'polite');
+typingLine.hidden = true;
+(function () {
+  var footer = document.getElementById('chat-footer');
+  if (footer) footer.insertBefore(typingLine, footer.firstChild);
+})();
+
+var typingSaidAt = 0;
+var typingPause = null;
+var typists = {}; // key -> {name, timer}
+
+function sayTyping(on) {
+  if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
+  activeWs.send(JSON.stringify({ type: 'typing', on: on }));
+}
+
+function noteTyping() {
+  if (!sharedChat || asideMode || starterMode) return;
+  if (!chatInput.value.trim()) { stopTyping(); return; }
+  if (Date.now() - typingSaidAt >= TYPING_REPEAT_MS) {
+    typingSaidAt = Date.now();
+    sayTyping(true);
+  }
+  clearTimeout(typingPause);
+  typingPause = setTimeout(stopTyping, TYPING_PAUSE_MS);
+}
+
+function stopTyping() {
+  clearTimeout(typingPause);
+  if (!typingSaidAt) return;
+  typingSaidAt = 0;
+  sayTyping(false);
+}
+chatInput.addEventListener('input', noteTyping);
+
+function typistKey(id, name) { return id ? 'id:' + id : 'name:' + name; }
+
+function handleTyping(data) {
+  var who = data.who || {};
+  if (isMe(who.id, who.name, who.machine)) return;
+  var key = typistKey(who.id, who.name);
+  forgetTypist(key);
+  if (data.on) {
+    typists[key] = { name: who.name, timer: setTimeout(function () { forgetTypist(key); }, TYPING_FORGET_MS) };
+  }
+  drawTyping();
+}
+
+function forgetTypist(key) {
+  if (!typists[key]) return;
+  clearTimeout(typists[key].timer);
+  delete typists[key];
+  drawTyping();
+}
+
+function forgetTypists() { Object.keys(typists).forEach(forgetTypist); }
+
+function drawTyping() {
+  var names = Object.keys(typists).map(function (k) { return typists[k].name; });
+  var text = '';
+  if (names.length > 2) text = 'Several people are typing';
+  else if (names.length === 2) text = names[0] + ' and ' + names[1] + ' are typing';
+  else if (names.length === 1) text = names[0] + ' is typing';
+  if (typingLine.textContent !== text) typingLine.textContent = text;
+}
+
+tellParent('agent-chat-profile-wanted');
 
 // --- Startup ---
 // If AGENT_CHAT_DEFER_STARTUP is set, skip automatic connect/playback

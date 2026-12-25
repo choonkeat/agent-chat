@@ -194,15 +194,57 @@ body {
   display: block;
 }
 
-.bubble-from {
-  align-self: flex-end;
-  max-width: 80%;
+/* A chat that several people shared (addSpeaker in viewer.js). The name and the
+   icon hang outside the bubble. */
+body.archive .chat.shared,
+.chat.shared {
+  padding-left: 40px;
+  padding-right: 40px;
+}
+.bubble.named { margin-top: 1.4rem; }
+.from-name {
+  position: absolute;
+  left: 12px;
+  bottom: 100%;
+  max-width: min(60vw, 480px);
+  padding-bottom: 3px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: #999;
-  font-size: 0.7rem;
-  margin-bottom: -0.2rem;
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+.bubble.user > .from-name { left: auto; right: 12px; }
+.avatar {
+  position: absolute;
+  bottom: 0;
+  left: -36px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.bubble.user > .avatar { left: auto; right: -36px; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar.logo { background: #fff; }
+.avatar.logo img { width: 17px; height: 17px; object-fit: contain; }
+
+/* "User4821 is now Ann" */
+.renamed {
+  align-self: center;
+  color: #999;
+  font-size: 0.72rem;
+  padding: 0.5rem;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .elapsed-time {
@@ -438,13 +480,13 @@ body.archive .chat > * {
 body.archive .chat > .bubble.user,
 body.archive .chat > .bubble.agent,
 body.archive .chat > .elapsed-time,
-body.archive .chat > .bubble-from,
+body.archive .chat > .renamed,
 body.archive .chat > .frozen-replies {
   width: auto;
 }
 
 body.archive .chat > .bubble.system,
-body.archive .chat > :not(.bubble):not(.elapsed-time):not(.bubble-from):not(.frozen-replies) {
+body.archive .chat > :not(.bubble):not(.elapsed-time):not(.renamed):not(.frozen-replies) {
   width: 100%;
 }
 

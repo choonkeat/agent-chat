@@ -424,7 +424,7 @@ func TestProveDeliveryCoversEveryUnprovenBatch(t *testing.T) {
 // events and never strand a bubble at "handed over".
 func TestPublishConsumedUserMessageEmitsConsumedThenRead(t *testing.T) {
 	bus := NewEventBus()
-	id := bus.PublishConsumedUserMessage("", "acked inline", nil)
+	id := bus.PublishConsumedUserMessage(by{}, "acked inline", nil)
 
 	types := eventTypesOf(bus)
 	want := []string{"userMessage", "userMessagesConsumed", "userMessagesRead"}
@@ -649,7 +649,7 @@ func TestEndBlockingWaitClearsOnlyItself(t *testing.T) {
 func TestReceiveUserCommandShowsCommandQueuesInstruction(t *testing.T) {
 	bus := NewEventBus()
 	defer bus.Close()
-	id := bus.ReceiveUserCommand("", "/clear-and-then", "fix it", nil, "tpl")
+	id := bus.ReceiveUserCommand(by{}, "/clear-and-then", "fix it", nil, "tpl")
 	events := bus.EventsSince(0)
 	if len(events) != 1 || events[0].Type != "userMessage" {
 		t.Fatalf("want one userMessage event, got %+v", events)
@@ -665,7 +665,7 @@ func TestReceiveUserCommandShowsCommandQueuesInstruction(t *testing.T) {
 	// Files with no words: the broadcast is the command alone.
 	bus2 := NewEventBus()
 	defer bus2.Close()
-	bus2.ReceiveUserCommand("", "/compact-and-then", "", []FileRef{{Name: "a.png"}}, "")
+	bus2.ReceiveUserCommand(by{}, "/compact-and-then", "", []FileRef{{Name: "a.png"}}, "")
 	if got := bus2.EventsSince(0)[0].Text; got != "/compact-and-then" {
 		t.Errorf("files-only broadcast = %q, want the command alone", got)
 	}
@@ -673,7 +673,7 @@ func TestReceiveUserCommandShowsCommandQueuesInstruction(t *testing.T) {
 	// No command: exactly an ordinary message.
 	bus3 := NewEventBus()
 	defer bus3.Close()
-	bus3.ReceiveUserCommand("", "", "plain", nil, "")
+	bus3.ReceiveUserCommand(by{}, "", "plain", nil, "")
 	if got := bus3.EventsSince(0)[0].Text; got != "plain" {
 		t.Errorf("no-command broadcast = %q, want %q", got, "plain")
 	}

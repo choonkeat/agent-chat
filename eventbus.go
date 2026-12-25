@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,7 +41,7 @@ type UserMessage struct {
 	// from the user, e.g. a tool page running a tool (step 2 of MCP Apps).
 	// They ride with the next delivered batch, on its first message.
 	Notes []string `json:"notes,omitempty"`
-	// From names the teammate's machine it was typed on (sender.go).
+	// From names who wrote it, in a shared chat (profile.go).
 	From string `json:"from,omitempty"`
 }
 
@@ -62,9 +63,16 @@ type Event struct {
 	QuickReplies []string  `json:"quick_replies,omitempty"`
 	Files        []FileRef `json:"files,omitempty"`
 	Timestamp    int64     `json:"ts,omitempty"` // Unix milliseconds
-	// From, on a userMessage, names the teammate's machine it was typed on, as
-	// it was called at the time (sender.go). Empty: this machine.
+	// From, on a userMessage in a shared chat, names who wrote it, as they were
+	// called at the time (profile.go).
 	From string `json:"from,omitempty"`
+	// FromID is the writer's ChatProfile.ID, shared or not.
+	FromID string `json:"from_id,omitempty"`
+	// Profile is the person a "profile" event introduces.
+	Profile *ChatProfile `json:"profile,omitempty"`
+	// Was, on a "profile" event in a shared chat, is the name the person had
+	// until now. Only then does the event show, as "Was is now Name".
+	Was string `json:"was,omitempty"`
 
 	// AgentToolSeq + AgentToolName stamp events with the per-tool ordinal of
 	// the MCP call that produced them, so consumers (e.g. swe-swe-server's
@@ -110,6 +118,10 @@ type ExportHandle struct {
 // EventBus fans out events to WebSocket subscribers, carries the user-message
 // queue, and maintains an in-memory event log for browser reconnect.
 type EventBus struct {
+	shared    atomic.Bool // see profile.go
+	profileMu sync.Mutex
+	profiles  map[string]ChatProfile // last published, by id (guarded by profileMu)
+
 	notesMu sync.Mutex
 	notes   []string // waiting for the next delivery to the agent (AddAgentNote)
 
@@ -196,6 +208,7 @@ func NewEventBusWithLog(path string) (*EventBus, error) {
 		nextSeq:          maxSeq,
 		lastQuickReplies: lastQR,
 	}
+	eb.restoreProfiles(events)
 	// Re-enqueue messages that were still pending when the server stopped. The
 	// event log survives a restart but the in-memory queue does not, so without
 	// this a pending userMessage becomes a "ghost" bubble: the browser replays it
@@ -344,7 +357,7 @@ func (eb *EventBus) pushUserMessage(msg UserMessage) {
 // agent. The returned ID is the same one carried by the userMessage event and
 // the eventual userMessagesConsumed event.
 func (eb *EventBus) ReceiveUserMessage(text string, files []FileRef, template string) string {
-	return eb.ReceiveUserCommand("", "", text, files, template)
+	return eb.ReceiveUserCommand(by{}, "", text, files, template)
 }
 
 // ReceiveUserCommand is ReceiveUserMessage for a `/clear-and-then …` or
@@ -353,8 +366,8 @@ func (eb *EventBus) ReceiveUserMessage(text string, files []FileRef, template st
 // show that the agent was reset here and how; the queued copy is the
 // instruction alone, because an agent handed "/clear-and-then fix it" would
 // wonder what to do with the first word. An empty command is an ordinary
-// message. from is the teammate's machine it was typed on, if any.
-func (eb *EventBus) ReceiveUserCommand(from, command, text string, files []FileRef, template string) string {
+// message. from is who wrote it, if known.
+func (eb *EventBus) ReceiveUserCommand(from by, command, text string, files []FileRef, template string) string {
 	shown := command
 	if shown != "" && text != "" {
 		shown += " "
@@ -364,8 +377,8 @@ func (eb *EventBus) ReceiveUserCommand(from, command, text string, files []FileR
 	// The broadcast event carries the raw text only — the browser bubble must
 	// show what the user actually typed. The template rides on the queued
 	// UserMessage so it wraps the text only when the agent drains it.
-	eb.Publish(Event{Type: "userMessage", ID: id, Text: shown, Files: files, From: from})
-	eb.pushUserMessage(UserMessage{ID: id, Text: text, Files: files, Template: template, From: from})
+	eb.Publish(Event{Type: "userMessage", ID: id, Text: shown, Files: files, From: from.name, FromID: from.id})
+	eb.pushUserMessage(UserMessage{ID: id, Text: text, Files: files, Template: template, From: from.name})
 	return id
 }
 
@@ -377,9 +390,9 @@ func (eb *EventBus) ReceiveUserCommand(from, command, text string, files []FileR
 // The server reading the message IS the receipt here (no agent round-trip can
 // confirm it later), so it also broadcasts userMessagesRead — otherwise these
 // bubbles would sit at "handed over, unacknowledged" forever.
-func (eb *EventBus) PublishConsumedUserMessage(from, text string, files []FileRef) string {
+func (eb *EventBus) PublishConsumedUserMessage(from by, text string, files []FileRef) string {
 	id := uuid.New().String()
-	eb.Publish(Event{Type: "userMessage", ID: id, Text: text, Files: files, From: from})
+	eb.Publish(Event{Type: "userMessage", ID: id, Text: text, Files: files, From: from.name, FromID: from.id})
 	eb.Publish(Event{Type: "userMessagesConsumed", IDs: []string{id}})
 	eb.Publish(Event{Type: "userMessagesRead", IDs: []string{id}})
 	return id

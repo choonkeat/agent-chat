@@ -22,9 +22,14 @@ const senderKeyHeader = "X-Swe-Swe-Sender-Key"
 
 const maxSenderLen = 80
 
-// wsSender is the sender of one /ws connection. No name means no label: the
-// machine the session runs on, or a swe-swe that does not say.
-type wsSender struct{ key, name string }
+// wsSender is the sender of one /ws connection. No name means the machine the
+// session runs on, or a swe-swe that does not say. A username from the page
+// (profile.go) is shown in place of the machine's name.
+type wsSender struct {
+	key, name string
+	profile   ChatProfile // what the page says (profile.go)
+	isTyping  bool
+}
 
 func newWSSender(r *http.Request) *wsSender {
 	return &wsSender{key: r.Header.Get(senderKeyHeader)}

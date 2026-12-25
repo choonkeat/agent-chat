@@ -111,7 +111,7 @@ func TestSenderSurvivesARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.ReceiveUserCommand("Ann's machine", "", "still waiting", nil, "")
+	b.ReceiveUserCommand(by{name: "Ann's machine"}, "", "still waiting", nil, "")
 	b.Close()
 	if b, err = NewEventBusWithLog(path); err != nil {
 		t.Fatal(err)

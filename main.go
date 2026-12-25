@@ -388,7 +388,7 @@ func main() {
 			os.Getenv("AGENT_CHAT_EXPORT_DIR"), cwd,
 			chatLogSessionID(os.Getenv("AGENT_CHAT_EVENT_LOG")),
 			os.Getenv("SESSION_UUID"),
-			"claude", version+" ("+commit+")", history, time.Now())
+			chatAgent(), version+" ("+commit+")", history, time.Now())
 		if err != nil {
 			log.Printf("Warning: streaming chat-log export disabled: %v", err)
 		} else if stream != nil {
@@ -527,8 +527,8 @@ func startHTTPServer(mcpServer *mcp.Server) (string, net.Listener, error) {
 	// this chat is actually running with.
 	indexBefore, indexAfter, _ := strings.Cut(string(indexHTML), "<!--CONFIG-->")
 	renderIndex := func() string {
-		configScript := fmt.Sprintf("<script>var THEME_COOKIE_NAME=%q,SERVER_VERSION=%q,AUTOCOMPLETE_TRIGGERS=%s,WORKSPACE_ROOT=%q,CTX_ONLY_DEFAULT=%t,CTX_ONLY_SESSION=%q,CHAT_NUDGE_TEXT=%q,SESSION_UUID=%q,UPLOAD_MAX_BYTES=%d,WHATS_NEW_LATEST=%q;</script>",
-			themeCookieName, version+" ("+commit+")", string(triggerCharsJSON), workspaceRootPath(), conversationContextOnly, ctxOnlyInlined(), chatNudgeText, os.Getenv("SESSION_UUID"), uploadMaxBytes, latestChangelogVersion())
+		configScript := fmt.Sprintf("<script>var THEME_COOKIE_NAME=%q,SERVER_VERSION=%q,AUTOCOMPLETE_TRIGGERS=%s,WORKSPACE_ROOT=%q,CTX_ONLY_DEFAULT=%t,CTX_ONLY_SESSION=%q,CHAT_NUDGE_TEXT=%q,SESSION_UUID=%q,UPLOAD_MAX_BYTES=%d,WHATS_NEW_LATEST=%q,CHAT_AGENT=%q;</script>",
+			themeCookieName, version+" ("+commit+")", string(triggerCharsJSON), workspaceRootPath(), conversationContextOnly, ctxOnlyInlined(), chatNudgeText, os.Getenv("SESSION_UUID"), uploadMaxBytes, latestChangelogVersion(), os.Getenv(agentEnvKey))
 		return indexBefore + configScript + indexAfter
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -768,7 +768,11 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Send connected handshake (no history array — we stream events after).
-	connectMsg := map[string]any{"type": "connected", "version": version + " (" + commit + ")"}
+	if sender.key != "" {
+		bus.SetShared()
+	}
+	connectMsg := map[string]any{"type": "connected", "version": version + " (" + commit + ")",
+		"shared": bus.Shared(), "teammate": sender.key != ""}
 	if qr := bus.LastQuickReplies(); len(qr) > 0 {
 		connectMsg["quickReplies"] = qr
 	} else if len(welcomeReplies) > 0 && !bus.HasHistory() {
@@ -814,6 +818,9 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// (e.g. exportRequest) reach this connection.
 	bus.SubscribeTransient(writeCh)
 	defer bus.UnsubscribeTransient(writeCh)
+	if bus.Shared() { // it may have become so since the handshake
+		writeCh <- map[string]any{"type": "shared"}
+	}
 	// A page opened or reconnected while the agent waits for a secret.
 	writeCh <- secrets.pendingMessage()
 
@@ -869,6 +876,12 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	// Read incoming messages. The pong handler (browsers auto-reply to our
 	// pings) pushes the read deadline forward; if a client goes silent past
 	// wsPongWait, ReadMessage errors and we tear down so it can reconnect.
+	// signed introduces the writer to every page, ahead of the message.
+	signed := func() by {
+		bus.PublishProfile(sender.current())
+		return sender.author()
+	}
+	defer sender.typing(false)
 	conn.SetReadDeadline(time.Now().Add(wsPongWait))
 	conn.SetPongHandler(func(string) error {
 		conn.SetReadDeadline(time.Now().Add(wsPongWait))
@@ -887,7 +900,9 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			Template string    `json:"template"`
 			Command  string    `json:"command"` // clear: the reset command as typed
 			Key      string    `json:"key"`     // sender: proves it is from swe-swe
-			Name     string    `json:"name"`    // sender: the machine's name
+			Name     string    `json:"name"`    // sender: the machine's name; profile: the person's
+			Icon     string    `json:"icon"`    // profile
+			On       bool      `json:"on"`      // typing
 		}
 		if json.Unmarshal(msg, &m) != nil {
 			continue
@@ -895,6 +910,13 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		switch m.Type {
 		case "sender":
 			sender.set(m.Key, m.Name)
+		case "profile":
+			if p, ok := cleanProfile(m.ID, m.Name, m.Icon); ok {
+				sender.profile = p
+				bus.UpdateProfile(sender.current())
+			}
+		case "typing":
+			sender.typing(m.On)
 		case "message":
 			if m.Text != "" || len(m.Files) > 0 {
 				// Check if this is a response to a pending permission prompt.
@@ -906,12 +928,12 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 					// Permission response handled — broadcast as userMessage for
 					// display, then immediately mark consumed (the message never
 					// hits the agent's queue).
-					bus.PublishConsumedUserMessage(sender.name, m.Text, nil)
+					bus.PublishConsumedUserMessage(signed(), m.Text, nil)
 				} else {
 					// ReceiveUserCommand publishes the userMessage event BEFORE
 					// queuing so browsers always see the bubble before any
 					// consumption signal that the agent may race-fire.
-					bus.ReceiveUserCommand(sender.name, "", m.Text, m.Files, m.Template)
+					bus.ReceiveUserCommand(signed(), "", m.Text, m.Files, m.Template)
 					// Notify browser that message is queued — it waits for this
 					// before telling the parent frame to call check_messages.
 					select {
@@ -932,11 +954,11 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			case m.Text != "" || len(m.Files) > 0:
 				// The command stays on the record — bubble and chat log show
 				// what was typed — while the agent is handed only the words.
-				bus.ReceiveUserCommand(sender.name, m.Command, m.Text, m.Files, m.Template)
+				bus.ReceiveUserCommand(signed(), m.Command, m.Text, m.Files, m.Template)
 			case m.Command != "":
 				// A bare reset: nothing for the agent to collect, but the reset
 				// itself is worth its line in the log.
-				bus.PublishConsumedUserMessage(sender.name, m.Command, nil)
+				bus.PublishConsumedUserMessage(signed(), m.Command, nil)
 			}
 			// messageQueued is sent either way: the browser waits for it before
 			// typing the resume line, and a bare `/clear` with no instruction
