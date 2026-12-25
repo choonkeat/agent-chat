@@ -12,6 +12,8 @@ All notable changes to agent-chat are documented in this file.
 - **"Ann is typing"** appears above the text box in a shared chat.
 - **Saved chat logs** show the same names, and the agent's real name instead of
   always "claude" (needs a newer swe-swe).
+- **"Agent stuck?" now offers Look and Nudge**: Look opens the agent's terminal,
+  and Nudge stops its current work so it reads your messages.
 
 ## [0.27.0] — 2026-12-25
 

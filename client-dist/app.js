@@ -1020,20 +1020,24 @@ function copyTextToClipboard(text, onResult) {
   fallback();
 }
 
+function showCopyToast(ok) {
+  showToast(ok ? 'Copied as markdown' : 'Copy failed', !ok);
+}
+
 // Brief centred confirmation — the menu closes on click, so the item itself
 // cannot report back.
-function showCopyToast(ok) {
+function showToast(text, failed) {
   var t = document.getElementById('copy-toast');
   if (!t) {
     t = document.createElement('div');
     t.id = 'copy-toast';
     document.body.appendChild(t);
   }
-  t.textContent = ok ? 'Copied as markdown' : 'Copy failed';
-  t.classList.toggle('failed', !ok);
+  t.textContent = text;
+  t.classList.toggle('failed', !!failed);
   t.classList.add('show');
   clearTimeout(t.hideTimer);
-  t.hideTimer = setTimeout(function () { t.classList.remove('show'); }, 1600);
+  t.hideTimer = setTimeout(function () { t.classList.remove('show'); }, failed ? 4000 : 1600);
 }
 
 // The raw markdown a bubble was built from, stashed on the element at render
@@ -1181,13 +1185,35 @@ function removePendingMenuBtn(bubble) {
 // server's real userMessagesRead broadcast flips it (markMessagesRead), exactly
 // like a message drained without an interrupt. Because check_messages drains
 // the whole queue, this is only offered on the bottom-most pending bubble.
+//
+// Both "Send as interrupting" and Nudge come here, so they share one guard:
+// two Esc close together open Claude's "jump to a previous message" picker,
+// which swallows the wake-up line.
+var NUDGE_GUARD_MS = 10000;
+var nudgedUntil = 0;
+
 function interruptWithPendingMessage() {
   if (window.parent === window) {
     addAgentMessage('Cannot interrupt: host terminal not connected.', null, 'warning', Date.now());
     return;
   }
-  window.parent.postMessage({ type: 'agent-chat-interrupt', text: chatNudgeText }, '*');
+  showToast('Nudged');
+  if (Date.now() < nudgedUntil) return;
+  nudgedUntil = Date.now() + NUDGE_GUARD_MS;
+  renderNudgeButton();
+  // report_failure: we understand agent-chat-interrupt-failed. An embedder that
+  // does not know the field types the line as it always did.
+  window.parent.postMessage({ type: 'agent-chat-interrupt', text: chatNudgeText, report_failure: true }, '*');
 }
+
+// The embedder could not type into the terminal: say so, and allow a retry now.
+window.addEventListener('message', function (e) {
+  if (window.parent === window || e.source !== window.parent || !e.data || e.data.type !== 'agent-chat-interrupt-failed') return;
+  try { if (e.origin !== new URL(parentBaseUrl).origin) return; } catch (_) { return; }
+  nudgedUntil = 0;
+  renderNudgeButton();
+  showToast('Not connected, try again', true);
+});
 
 // ONE click listener for every bubble menu in the transcript. It handles all
 // three cases in priority order: a chosen row, a "⋯" button (toggle), or a
@@ -3040,26 +3066,46 @@ function hasStaleUnread() {
   return false;
 }
 
-// Add or remove "Agent stuck?" on the loader. A question, not a verdict: an
-// agent inside one long command also leaves messages unread. Tapping it only
-// shows the terminal; nothing is typed, so it cannot interrupt real work.
+// Add or remove "Agent stuck? Look Nudge" on the loader. A question, not a
+// verdict: an agent inside one long command also leaves messages unread. So
+// Look, which types nothing, comes first; Nudge stops the current work.
 function renderStuckLink(div) {
   if (!canOpenTerminal) return;
   var link = div.querySelector('.stuck-link');
-  var stale = hasStaleUnread();
-  if (stale && !link) {
-    link = document.createElement('button');
-    link.type = 'button';
-    link.className = 'stuck-link';
-    link.textContent = 'Agent stuck?';
-    link.title = 'Open Agent Terminal';
-    link.addEventListener('click', function () {
-      window.parent.postMessage({ type: 'agent-chat-open-terminal' }, '*');
-    });
-    div.appendChild(link);
-  } else if (!stale && link) {
-    link.remove();
+  if (!hasStaleUnread()) {
+    if (link) link.remove();
+    return;
   }
+  if (!link) {
+    link = document.createElement('span');
+    link.className = 'stuck-link';
+    link.append('Agent stuck?');
+    link.appendChild(makeStuckButton('stuck-look', 'Look', 'Open Agent Terminal', function () {
+      window.parent.postMessage({ type: 'agent-chat-open-terminal' }, '*');
+    }));
+    link.appendChild(makeStuckButton('stuck-nudge', 'Nudge',
+      'Stop what the agent is doing and have it read your messages', interruptWithPendingMessage));
+    div.appendChild(link);
+  }
+  renderNudgeButton();
+}
+
+function makeStuckButton(className, text, title, onClick) {
+  var btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = className;
+  btn.textContent = text;
+  btn.title = title;
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+function renderNudgeButton() {
+  var btn = messages.querySelector('.stuck-nudge');
+  if (!btn) return;
+  var nudged = Date.now() < nudgedUntil;
+  btn.disabled = nudged;
+  btn.textContent = nudged ? 'Nudged' : 'Nudge';
 }
 
 function showLoading() {
