@@ -20,7 +20,7 @@ func readAsset(t *testing.T, dir, name string) []byte {
 // embeddedAsset returns the canonical embedded body for name.
 func embeddedAsset(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := chatLogViewerFS.ReadFile("chatlog-viewer/assets/" + name)
+	b, err := viewerAsset(name)
 	if err != nil {
 		t.Fatalf("read embedded %s: %v", name, err)
 	}

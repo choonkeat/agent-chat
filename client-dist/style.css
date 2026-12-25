@@ -19,6 +19,8 @@
   --text-muted: #64748b;
   --code-bg: rgba(255, 255, 255, 0.1);
   --pre-bg: rgba(0, 0, 0, 0.3);
+  --mate-bg: #1e3a5f;
+  --mate-text: #e0edff;
 }
 
 [data-theme="light"] {
@@ -33,6 +35,8 @@
   --text-muted: #94a3b8;
   --code-bg: rgba(0, 0, 0, 0.05);
   --pre-bg: rgba(0, 0, 0, 0.05);
+  --mate-bg: #dbeafe;
+  --mate-text: #1e3a5f;
 }
 
 html, body {
@@ -573,23 +577,116 @@ body {
   position: relative;
 }
 
-/* "from Ann's machine", above a message typed on a teammate's machine. Placed
-   by the bubble's right edge, so it may be wider than a short message. */
-.bubble.has-from {
-  margin-top: 1.1rem;
+/* --- People in a shared chat (arrangePeople in app.js) ---
+   The icon and the name hang outside the bubble; #messages keeps the room. */
+#messages.shared {
+  padding-left: 36px;
+  padding-right: 36px;
 }
-
-.bubble-from {
+.shared .bubble.run-first {
+  margin-top: 0.5rem;
+}
+.shared .bubble.named {
+  margin-top: 1.4rem;
+}
+/* The time between two messages already sets them apart. */
+.shared .elapsed-time + .bubble.run-first:not(.named) {
+  margin-top: 0;
+}
+.shared .bubble:not(.run-last) {
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+}
+.shared .bubble.user.mate {
+  align-self: flex-start;
+  background: var(--mate-bg);
+  color: var(--mate-text);
+  border-bottom-right-radius: 12px;
+}
+.shared .bubble.user.mate.run-last {
+  border-bottom-left-radius: 3px;
+}
+.shared .bubble.user.mate a {
+  color: inherit;
+}
+.shared .bubble.user.mate blockquote {
+  color: inherit;
+  border-left-color: currentColor;
+}
+.shared .bubble.user.mate .reset-cmd {
+  background: var(--code-bg);
+}
+.shared .bubble.user.mate .bubble-pending-menu {
+  left: auto;
+  right: -32px;
+}
+.from-name {
   position: absolute;
-  right: 0;
+  left: 12px;
   bottom: 100%;
-  max-width: min(80vw, 640px);
+  max-width: min(70vw, 640px);
+  padding-bottom: 3px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-muted);
-  font-size: 0.7rem;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
   line-height: 1.4;
+}
+.avatar {
+  position: absolute;
+  bottom: 0;
+  left: -36px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+.bubble.user:not(.mate) > .avatar {
+  left: auto;
+  right: -36px;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.avatar.logo {
+  background: #fff;
+  border: 1px solid var(--border-secondary);
+}
+.avatar.logo img {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+}
+.avatar.emoji {
+  background: var(--bg-elevated);
+  font-size: 16px;
+}
+/* Always takes its line in a shared chat, so the text box never jumps. */
+#typing-line {
+  height: 20px;
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  line-height: 20px;
+}
+@media (max-width: 600px) {
+  .shared .bubble {
+    max-width: 100%;
+  }
 }
 
 /* The reset command a message began with, worn as a badge above the words. */
@@ -677,6 +774,16 @@ body {
   font-size: 0.65rem;
   padding: 0.15rem 0.5rem;
   opacity: 0.6;
+}
+
+/* "User4821 is now Ann" */
+.renamed {
+  align-self: center;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  padding: 0.5rem;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* Overflow ("⋯") menu button on an agent bubble. Opens that bubble's action

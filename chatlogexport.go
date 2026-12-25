@@ -124,6 +124,13 @@ func renderChatBubble(e Event, st *renderState, imageMap map[string]string) stri
 		if e.Timestamp > 0 {
 			st.lastTs = e.Timestamp
 		}
+	case "profile":
+		if e.Was == "" || e.Profile == nil {
+			return ""
+		}
+		// The same shape as "took", which an older viewer keeps out of the
+		// message above. The blank line ends the paragraph.
+		fmt.Fprintf(&b, "<small>%s is now %s</small><br>\n\n", senderMarkup.Replace(e.Was), senderMarkup.Replace(e.Profile.Name))
 	case "mcpApp":
 		if e.App == nil {
 			return ""
@@ -182,7 +189,7 @@ func renderChatBubble(e Event, st *renderState, imageMap map[string]string) stri
 	return b.String()
 }
 
-// senderMarkup shows a machine name as it is, inside a line of markdown.
+// senderMarkup shows a person's name as it is, inside a line of markdown.
 var senderMarkup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;",
 	"*", "&#42;", "_", "&#95;", "`", "&#96;", "~", "&#126;", "\\", "&#92;", "$", "&#36;")
 
@@ -454,7 +461,7 @@ func ensureViewerAssets(dir string) error {
 		return fmt.Errorf("mkdir %s: %w", dir, err)
 	}
 	for _, name := range []string{"viewer.css", "viewer.js"} {
-		data, err := chatLogViewerFS.ReadFile("chatlog-viewer/assets/" + name)
+		data, err := viewerAsset(name)
 		if err != nil {
 			return fmt.Errorf("read embedded %s: %w", name, err)
 		}
@@ -463,6 +470,17 @@ func ensureViewerAssets(dir string) error {
 		}
 	}
 	return nil
+}
+
+// viewerAsset is one file of the log viewer. The agent logos are joined on to
+// viewer.js, so an archive has no third file to keep.
+func viewerAsset(name string) ([]byte, error) {
+	data, err := chatLogViewerFS.ReadFile("chatlog-viewer/assets/" + name)
+	if err != nil || name != "viewer.js" {
+		return data, err
+	}
+	logos, err := staticFS.ReadFile("client-dist/agent-logos.js")
+	return append(append(data, '\n'), logos...), err
 }
 
 // indexMu serialises index.html writers within this process.

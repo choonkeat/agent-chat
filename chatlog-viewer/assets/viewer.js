@@ -15,8 +15,11 @@ const ROLE_MAP = {
 // blocks (which gets blockquoted alongside the surrounding body).
 const TURN_RE = /^(?!>)(?:## ([A-Za-z]+)|\*\*([A-Za-z]+)\*\*)\s*$/;
 const ELAPSED_RE = /^(?!>)<small>\s*(?:took\s+)?([^<]+?)\s*<\/small><br\s*\/?>?\s*$/i;
-// Whose machine a user turn was typed on, when not the session's own.
+// Who wrote a user turn, in a chat that several people shared.
 const FROM_RE = /^(?!>)<small>from ([^<]+)<\/small><br>\s*$/;
+
+// Somebody changed their name between two turns.
+const RENAMED_RE = /^(?!>)<small>([^<]+ is now [^<]+)<\/small><br>\s*$/;
 
 function decodeEntities(s) {
   const t = document.createElement('textarea');
@@ -93,6 +96,7 @@ function splitTurnsFromTables(body) {
 // the bubble body:
 //   - Pre-marker `<small>took NN.Ns</small><br>` line  → turn.elapsed
 //   - Pre-marker `<small>from NAME</small><br>` line   → turn.from
+//   - `<small>OLD is now NEW</small><br>` line         → a turn of role 'renamed'
 //   - Trailing `[Quick replies]\n- A\n- B\n` block      → turn.replies
 function splitTurnsFromHeadings(body) {
   const lines = body.split('\n');
@@ -117,6 +121,13 @@ function splitTurnsFromHeadings(body) {
       pendingFrom = decodeEntities(fromMatch[1]);
       continue;
     }
+    const renamedMatch = line.match(RENAMED_RE);
+    if (renamedMatch) {
+      if (current) turns.push(current);
+      current = null;
+      turns.push({ role: 'renamed', lines: [decodeEntities(renamedMatch[1])] });
+      continue;
+    }
     const elapsedMatch = line.match(ELAPSED_RE);
     if (elapsedMatch) {
       // Buffer it — applies to the *next* turn, not the current one.
@@ -125,7 +136,7 @@ function splitTurnsFromHeadings(body) {
     }
     if (current) {
       current.lines.push(line);
-    } else {
+    } else if (!turns.length) {
       preamble.push(line);
     }
   }
@@ -325,6 +336,41 @@ const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 // HTML. The button is markup only: the single delegated listener below drives
 // every button and every row in the log, so a long chat costs one listener, not
 // one per bubble.
+const LETTER_COLORS = ['#0f766e', '#2f6f3e', '#b45309', '#be185d', '#7c3aed', '#475569'];
+
+// The name above the first of a run of turns, a round icon by the last. The log
+// keeps names only, so a person's icon is the name's first letter.
+function addSpeaker(bubble, turn, agentBin, first, last) {
+  const isAgent = turn.role === 'agent';
+  const known = isAgent && typeof AGENT_LOGOS !== 'undefined' && AGENT_LOGOS[agentBin];
+  const name = isAgent ? (known ? known.name : 'Agent') : turn.from;
+  if (!name) return;
+  if (first) {
+    const el = document.createElement('div');
+    el.className = 'from-name';
+    el.textContent = el.title = name;
+    bubble.classList.add('named');
+    bubble.appendChild(el);
+  }
+  if (!last) return;
+  const el = document.createElement('div');
+  el.className = 'avatar';
+  el.setAttribute('aria-hidden', 'true');
+  if (known) {
+    el.classList.add(known.logo.startsWith('data:image/svg') ? 'logo' : 'photo');
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = known.logo;
+    el.appendChild(img);
+  } else {
+    let h = 0;
+    for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0;
+    el.style.background = LETTER_COLORS[h % LETTER_COLORS.length];
+    el.textContent = Array.from(name)[0].toUpperCase();
+  }
+  bubble.appendChild(el);
+}
+
 function addBubbleMenu(bubble, md) {
   bubble.dataset.md = md;
   const btn = document.createElement('button');
@@ -412,18 +458,24 @@ async function loadChat(mdPath, container) {
       rebaseRelativeURLs(pre, mdPath);
       container.appendChild(pre);
     }
-    for (const turn of turns) {
+    // Names and icons only where the log has names. All people are on the right:
+    // a saved log does not know which of them is reading.
+    const shared = turns.some(t => t.from);
+    container.classList.toggle('shared', shared);
+    const agent = ((preamble.match(/<!--[\s\S]*?^agent: (.+)$[\s\S]*?-->/m) || [])[1] || '').trim();
+    const speaker = t => t.role + ':' + (t.from || '');
+    for (const [i, turn] of turns.entries()) {
+      if (turn.role === 'renamed') {
+        const el = document.createElement('div');
+        el.className = 'renamed';
+        el.textContent = turn.body;
+        container.appendChild(el);
+        continue;
+      }
       if (turn.elapsed) {
         const el = document.createElement('div');
         el.className = 'elapsed-time';
         el.textContent = turn.elapsed;
-        container.appendChild(el);
-      }
-      if (turn.from) {
-        const el = document.createElement('div');
-        el.className = 'bubble-from';
-        el.textContent = 'from ' + turn.from;
-        el.title = turn.from;
         container.appendChild(el);
       }
       const bubble = document.createElement('div');
@@ -431,6 +483,11 @@ async function loadChat(mdPath, container) {
       bubble.innerHTML = marked.parse(turn.body);
       rebaseRelativeURLs(bubble, mdPath);
       addBubbleMenu(bubble, turn.body);
+      if (shared) {
+        addSpeaker(bubble, turn, agent,
+          !i || speaker(turns[i - 1]) !== speaker(turn),
+          i === turns.length - 1 || speaker(turns[i + 1]) !== speaker(turn));
+      }
       container.appendChild(bubble);
       if (turn.replies && turn.replies.length) {
         const fr = document.createElement('div');
