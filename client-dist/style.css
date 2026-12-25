@@ -1059,14 +1059,22 @@ body {
 
 .bubble.loading .stuck-link {
   margin-left: 8px;
-  padding: 0;
+  font-size: 12px;
+}
+.bubble.loading .stuck-link button {
+  margin-left: 4px;
+  padding: 6px 4px;
   border: 0;
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 12px;
   text-decoration: underline;
   cursor: pointer;
+}
+.bubble.loading .stuck-link button:disabled {
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: default;
 }
 
 @keyframes dotBounce {

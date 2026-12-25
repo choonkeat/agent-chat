@@ -1,7 +1,8 @@
 // @ts-check
 // "Agent stuck?" beside the loader: shown once a message has gone unread for a
 // minute, and only when the embedder said (terminal_link=1) that it can open
-// the agent's terminal. Tapping it asks the embedder to do so and types nothing.
+// the agent's terminal. Look asks the embedder to do so and types nothing; Nudge
+// is the same interrupt as the menu's "Send as interrupting".
 //
 // Time is moved by backdating the bubble's sentAt rather than waiting.
 const { test: base, expect } = require('@playwright/test');
@@ -99,13 +100,47 @@ test.describe('Agent stuck? link', () => {
     await expect(link).toHaveCount(0);
 
     await age(bubble, 61000);
-    await expect(link).toHaveText('Agent stuck?');
+    await expect(link).toHaveText('Agent stuck?LookNudge');
     const before = await types(page);
-    await link.click();
+    await link.getByText('Look').click();
     await expect.poll(() => types(page)).toContain('agent-chat-open-terminal');
     const added = (await types(page)).slice(before.length);
     expect(added).not.toContain('agent-chat-interrupt');
     expect(added).not.toContain('agent-chat-first-user-message');
+  });
+
+  test('Nudge interrupts once per 10s, shared with the menu row, and a failure allows a retry', async ({ page }) => {
+    const frame = await embed(page, server.url, `?terminal_link=1&parent_url=${encodeURIComponent(server.url + '/')}`);
+    const bubble = await send(frame, 'hello');
+    await age(bubble, 61000);
+    const nudge = frame.locator('.stuck-nudge');
+    const toast = frame.locator('#copy-toast');
+    const interrupts = () => page.evaluate(() => window.__msgs.filter((m) => m.type === 'agent-chat-interrupt'));
+
+    await nudge.click();
+    await expect(nudge).toHaveText('Nudged');
+    await expect(nudge).toBeDisabled();
+    await expect.poll(async () => (await interrupts()).length).toBe(1);
+    expect((await interrupts())[0].report_failure).toBe(true);
+
+    const viaMenu = async () => {
+      await bubble.locator('.bubble-pending-menu').click();
+      await frame.locator('.bubble-menu button[data-action="interrupt"]').click();
+    };
+    await viaMenu();
+    await expect(toast).toHaveText('Nudged');
+    expect((await interrupts()).length).toBe(1);
+
+    await page.evaluate(() => document.getElementById('chat').contentWindow
+      .postMessage({ type: 'agent-chat-interrupt-failed' }, '*'));
+    await expect(toast).toHaveText('Not connected, try again');
+    await expect(nudge).toHaveText('Nudge');
+    await viaMenu();
+    await expect.poll(async () => (await interrupts()).length).toBe(2);
+    await expect(nudge).toHaveText('Nudged');
+
+    await frame.locator('body').evaluate(() => { nudgedUntil = Date.now(); });
+    await expect(nudge).toHaveText('Nudge');
   });
 
   test('goes by the oldest unread message and leaves once all are read', async ({ page }) => {
