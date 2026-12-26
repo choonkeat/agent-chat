@@ -22,7 +22,7 @@ Same conversation, two views. The terminal shows MCP tool calls and code diffs. 
 - **Rich markdown** — messages render with full markdown, syntax-highlighted code blocks, and blockquotes
 - **File drag & drop** — drop files into the chat to share them with the agent
 - **Images in messages** — agents can include screenshots and images inline
-- **Voice conversation** — speak to your agent and hear responses via text-to-speech
+- **Voice conversation** — speak to your agent and hear responses via text-to-speech. A message is sent after 5 quiet seconds, with a soft sound shortly before; talk again and the words are added. Say "hold on" for as long as you need and "send it" when done, or "stop stop stop" to end the mode
 - **Speak messages aloud** — keep typing and hear the agent's replies and progress updates, and messages from others with their name: main text only, no code, tables or web addresses. Turning it on or off applies to every session; the one you looked at last does the speaking, once you have tapped or typed in it. On phones and tablets the screen stays on meanwhile (inside swe-swe, once it allows this). Both modes are in the menu behind the conversation icon, with the voice and speed
 - **Quick replies** — agents can offer clickable response buttons for common actions
 - **Permission prompts in chat** — when Claude Code is launched with `--dangerously-load-development-channels server:swe-swe-agent-chat`, tool-use permission prompts are intercepted from stdin and surfaced as Allow/Deny quick replies in the chat UI (and spoken aloud in voice mode), instead of blocking on a TUI prompt
