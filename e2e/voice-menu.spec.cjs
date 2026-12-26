@@ -43,11 +43,11 @@ function fakes() {
   let current = null;
   const synth = {
     speaking: false, pending: false, onvoiceschanged: null,
-    getVoices: () => [{ name: 'Test', lang: 'en-US' }],
+    getVoices: () => [{ name: 'Test', lang: 'en-US' }, { name: 'Other', lang: 'en-GB' }],
     resume() {},
     speak(u) {
       current = u; synth.speaking = true;
-      w.said.push({ text: u.text, inTap: !!(w.event && w.event.isTrusted && w.event.type === 'click') });
+      w.said.push({ text: u.text, rate: u.rate, inTap: !!(w.event && w.event.isTrusted && w.event.type === 'click') });
       setTimeout(() => u.onstart && u.onstart({}), 0);
     },
     // As Safari does it: a cancelled utterance reports a normal end.
@@ -128,7 +128,7 @@ test('the icon opens a menu of two, and closes it', async ({}, info) => {
   expect(await page.evaluate(() => window.mics)).toBe(0);
 });
 
-test('Conversation mode is voice mode, and a tap stops it', async ({}, info) => {
+test('Conversation mode is voice mode, and its row stops it', async ({}, info) => {
   await page.locator('#btn-voice').click();
   await page.getByRole('button', { name: 'Conversation mode' }).click();
   await expect(page.locator('#btn-voice .ic-mic')).toBeVisible();
@@ -142,9 +142,14 @@ test('Conversation mode is voice mode, and a tap stops it', async ({}, info) => 
   await page.waitForTimeout(300);
   expect((await said()).filter((t) => t !== 'Ready')).toEqual(['Out loud Let me know.']);
 
-  await page.locator('#btn-voice').click(); // quiet, still on
+  await page.evaluate(() => document.getElementById('btn-voice').click()); // quiet, still on
   expect(await mode()).toBe('conversation');
-  await page.locator('#btn-voice').click();
+  // Stopped at once, before the mic's delayed restart: it must stay off.
+  await page.evaluate(() => {
+    document.getElementById('btn-voice').click();
+    document.querySelector('#voice-menu [data-action="conversation"]').click();
+  });
+  await page.waitForTimeout(400);
   expect(await mode()).toBe('off');
   await expect(page.locator('#btn-voice')).not.toHaveClass(/active/);
 });
@@ -153,9 +158,9 @@ test('Speak messages aloud reads replies with the mic off', async ({}, info) => 
   await speakAloud();
   await expect(page.locator('#btn-voice .ic-speaker')).toBeVisible();
   // iOS only lets a page speak later if it first spoke inside a tap.
-  expect(await page.evaluate(() => window.hello)).toEqual([{ text: 'Speaking messages aloud', inTap: true }]);
+  expect(await page.evaluate(() => window.hello)).toMatchObject([{ text: 'Speaking messages aloud', inTap: true }]);
 
-  await receive({ type: 'agentMessage', text: 'Still working', ts: Date.now() });
+  await receive({ type: 'agentMessage', text: 'A notice from the server', ts: Date.now() });
   await reply('First reply');
   await reply('Second reply');
   await page.waitForTimeout(300);
@@ -167,11 +172,80 @@ test('Speak messages aloud reads replies with the mic off', async ({}, info) => 
   expect(await said()).toEqual(['First reply.', 'Second reply.']);
 
   await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Stop speaking messages' }).click();
   await reply('Not read');
   await page.waitForTimeout(300);
   expect(await mode()).toBe('off');
   expect((await said()).length).toBe(2);
   expect(await page.evaluate(() => window.mics)).toBe(0);
+});
+
+test('messages from others are read with their name, your own are not', async () => {
+  // Who "you" are comes from the profile, as swe-swe hands it over.
+  await page.evaluate(() => localStorage.setItem('agent-chat-profile', JSON.stringify({ id: 'b1', name: 'Ben' })));
+  await page.reload();
+  await expect(page.locator('#chat-input')).toBeEnabled();
+  await page.waitForTimeout(500);
+  await speakAloud();
+  const user = (id, text, extra) => receive({ type: 'userMessage', id, text, ts: Date.now(), ...extra });
+  await user('u1', 'The build is ready', { from: 'Ann', from_id: 'a1' });
+  await user('u2', 'Tests pass', { sender: 'session', session_name: 'Fix login', from_session: 'x/y' });
+  await user('u3', 'My own words', { from: 'Ben', from_id: 'b1' });
+  await reply('Noted');
+  const all = ['Ann says: The build is ready.', 'Fix login says: Tests pass.', 'Noted.'];
+  for (let i = 1; i <= all.length; i++) {
+    await page.waitForTimeout(300);
+    expect(await said()).toEqual(all.slice(0, i));
+    await page.evaluate(() => window.endSpeech());
+  }
+});
+
+test('voice and speed are in the menu, also while speaking, and every session remembers them', async ({}, info) => {
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#voice-menu #voice-select')).toBeVisible();
+  await expect(page.locator('#rate-select')).toHaveValue('1');
+  await page.locator('#rate-select').selectOption('1.5');
+  await expect(page.locator('#voice-menu')).toBeVisible();
+  expect(await page.evaluate(() => window.said.pop())).toMatchObject({ text: 'This is the new speed', rate: 1.5 });
+  await page.locator('#btn-voice').click();
+
+  await speakAloud();
+  await reply('A reply to hear');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.said[0].rate)).toBe(1.5);
+  // Opening the menu and changing the speed leave the speech running.
+  await page.locator('#btn-voice').click();
+  await page.locator('#rate-select').selectOption('2');
+  await expect(page.locator('#btn-voice')).toHaveClass(/speaking/);
+  expect(await said()).toEqual(['A reply to hear.']);
+  expect(await mode()).toBe('aloud');
+  await shot(info, 'menu-while-speaking');
+  await page.evaluate(() => window.endSpeech());
+  await reply('Faster');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.said.pop().rate)).toBe(2);
+
+  await page.locator('#voice-select').selectOption({ label: 'Other (en-GB)' });
+
+  // Another session is another port, which shares cookies but not localStorage.
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#rate-select')).toHaveValue('2');
+  await expect(page.locator('#voice-select option:checked')).toHaveText('Other (en-GB)');
+});
+
+test('progress updates are read too, in order with the reply', async () => {
+  await speakAloud();
+  await receive({ type: 'agentMessage', text: 'Reading the code', ts: Date.now(), agent_tool_name: 'send_progress' });
+  await receive({ type: 'verbalReply', text: 'Running the tests', ts: Date.now(), agent_tool_name: 'send_verbal_progress' });
+  await reply('All done');
+  const all = ['Reading the code.', 'Running the tests.', 'All done.'];
+  for (let i = 1; i <= all.length; i++) {
+    await page.waitForTimeout(300);
+    expect(await said()).toEqual(all.slice(0, i));
+    await page.evaluate(() => window.endSpeech());
+  }
 });
 
 for (const [how, act] of /** @type {[string, () => Promise<void>][]} */ ([
