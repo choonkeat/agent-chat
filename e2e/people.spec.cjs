@@ -142,10 +142,11 @@ test('a new name is a line of its own, for everyone and after a reload', async (
   const size = { width: 390, height: 800 };
   const ben = await openAs(browser, server.url, { id: 'b1', name: 'Ben' }, size);
   const ann = await openAs(browser, proxy.url, { id: 'a1', name: 'User4821' }, size);
+  const renamed = (page) => page.locator('.renamed', { hasText: ' is now ' });
   try {
     await say(ann.page, 'first');
     await ann.page.evaluate(() => { me.name = 'Ann'; sendMe(); }); // as the page around the chat does
-    for (const { page } of [ben, ann]) await expect(page.locator('.renamed')).toHaveText(['User4821 is now Ann']);
+    for (const { page } of [ben, ann]) await expect(renamed(page)).toHaveText(['User4821 is now Ann']);
     await say(ann.page, 'second');
     await expect(bubble(ben.page, 'second')).toBeVisible();
     for (const reload of [false, true]) {
@@ -153,7 +154,7 @@ test('a new name is a line of its own, for everyone and after a reload', async (
       await expect(bubble(ben.page, 'second').locator('.from-name')).toHaveText('Ann');
       await expect(bubble(ben.page, 'first').locator('.from-name')).toHaveText('User4821');
       const y = async (l) => (await l.boundingBox()).y;
-      const line = await y(ben.page.locator('.renamed'));
+      const line = await y(renamed(ben.page));
       expect(await y(bubble(ben.page, 'first'))).toBeLessThan(line);
       expect(await y(bubble(ben.page, 'second'))).toBeGreaterThan(line);
     }

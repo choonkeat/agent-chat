@@ -248,7 +248,7 @@ body.archive .chat > .bubble.user.mate { align-self: flex-start; background: #1e
 .avatar.emoji { background: #374151; font-size: 16px; }
 .avatar.logo img { width: 17px; height: 17px; object-fit: contain; }
 
-/* "User4821 is now Ann" */
+/* "User4821 is now Ann", "Ann joined", "Ann left" */
 .renamed {
   align-self: center;
   color: #999;

@@ -6116,6 +6116,10 @@ function replayHistory(history) {
       case 'profile':
         rememberPerson(event.profile, event.was);
         break;
+      case 'joined':
+      case 'left':
+        addPersonLine(event.profile.name + ' ' + event.type);
+        break;
       case 'agentMessage':
         if (event.text || (event.files && event.files.length > 0)) {
           addBubble(event.text, 'agent', event.files, null, event.ts, undefined, event.seq, isForkableTool(event.agent_tool_name), event.file_paths);
@@ -6252,6 +6256,12 @@ function connect() {
 
       case 'profile':
         rememberPerson(data.profile, data.was);
+        break;
+
+      case 'joined':
+      case 'left':
+        addPersonLine(data.profile.name + ' ' + data.type);
+        arrangePeople();
         break;
 
       case 'typing':
@@ -7527,15 +7537,18 @@ function setSharedChat() {
 function rememberPerson(p, was) {
   if (!p || !p.id) return;
   people[p.id] = p;
-  if (was) {
-    var line = document.createElement('div');
-    line.className = 'renamed';
-    line.textContent = was + ' is now ' + p.name;
-    // After the messages it came after, also when those still wait to be read.
-    if (messages.querySelector('.bubble.user.pending-agent')) appendAfterLoader(line);
-    else appendMessage(line);
-  }
+  if (was) addPersonLine(was + ' is now ' + p.name);
   arrangePeople();
+}
+
+/** A thin line of its own: a new name, "Ann joined", "Ann left". */
+function addPersonLine(text) {
+  var line = document.createElement('div');
+  line.className = 'renamed';
+  line.textContent = text;
+  // After the messages it came after, also when those still wait to be read.
+  if (messages.querySelector('.bubble.user.pending-agent')) appendAfterLoader(line);
+  else appendMessage(line);
 }
 
 /** Is this somebody this browser speaks for? The same id, or the same username

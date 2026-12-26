@@ -20,8 +20,8 @@ const FROM_RE = /^(?!>)<small>from ([^<]+)<\/small><br>\s*$/;
 // A user turn that another agent session wrote.
 const SESSION_RE = /^(?!>)<small>sent by session ([^<]+)<\/small><br>\s*$/;
 
-// Somebody changed their name between two turns.
-const RENAMED_RE = /^(?!>)<small>([^<]+ is now [^<]+)<\/small><br>\s*$/;
+// Somebody changed their name, joined or left between two turns.
+const RENAMED_RE = /^(?!>)<small>([^<]+ (?:is now [^<]+|joined|left))<\/small><br>\s*$/;
 
 function decodeEntities(s) {
   const t = document.createElement('textarea');
@@ -100,6 +100,7 @@ function splitTurnsFromTables(body) {
 //   - Pre-marker `<small>from NAME</small><br>` line   → turn.from
 //   - Pre-marker `<small>sent by session NAME</small><br>` → turn.session
 //   - `<small>OLD is now NEW</small><br>` line         → a turn of role 'renamed'
+//   - `<small>NAME joined</small><br>`, or `left`      → the same
 //   - Trailing `[Quick replies]\n- A\n- B\n` block      → turn.replies
 function splitTurnsFromHeadings(body) {
   const lines = body.split('\n');

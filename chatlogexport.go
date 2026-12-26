@@ -134,6 +134,11 @@ func renderChatBubble(e Event, st *renderState, imageMap map[string]string) stri
 		// The same shape as "took", which an older viewer keeps out of the
 		// message above. The blank line ends the paragraph.
 		fmt.Fprintf(&b, "<small>%s is now %s</small><br>\n\n", senderMarkup.Replace(e.Was), senderMarkup.Replace(e.Profile.Name))
+	case eventJoined, eventLeft:
+		if e.Profile == nil {
+			return ""
+		}
+		fmt.Fprintf(&b, "<small>%s %s</small><br>\n\n", senderMarkup.Replace(e.Profile.Name), e.Type)
 	case "mcpApp":
 		if e.App == nil {
 			return ""

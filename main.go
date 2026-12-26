@@ -886,6 +886,7 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		bus.PublishProfile(sender.current())
 		return sender.author()
 	}
+	defer sender.depart()
 	defer sender.typing(false)
 	conn.SetReadDeadline(time.Now().Add(wsPongWait))
 	conn.SetPongHandler(func(string) error {
@@ -919,11 +920,14 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if p, ok := cleanProfile(m.ID, m.Name, m.Icon); ok {
 				sender.profile = p
 				bus.UpdateProfile(sender.current())
+				sender.arrive()
 			}
 		case "typing":
+			sender.arrive()
 			sender.typing(m.On)
 		case "message":
 			if m.Text != "" || len(m.Files) > 0 {
+				sender.arrive()
 				// Check if this is a response to a pending permission prompt.
 				consumed := false
 				if channelInterceptorRef != nil && len(m.Files) == 0 {
