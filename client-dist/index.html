@@ -82,8 +82,10 @@
           <button id="btn-attach" title="Attach files" disabled>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8.2l-5.6 5.6a3.5 3.5 0 0 1-5-5L9 3.2a2.3 2.3 0 0 1 3.3 3.3L6.7 12a1.2 1.2 0 0 1-1.7-1.7L10.5 5"/></svg>
           </button>
-          <button id="btn-voice" title="Toggle voice mode">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1v8"/><rect x="6" y="1" width="4" height="8" rx="2"/><path d="M3.5 7a4.5 4.5 0 0 0 9 0"/><path d="M8 13v2"/></svg>
+          <button id="btn-voice" data-mode="off" title="Voice" aria-label="Voice">
+            <svg class="ic-talk" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 1.8h6a1.4 1.4 0 0 1 1.4 1.4v2.9a1.4 1.4 0 0 1-1.4 1.4H5.4L3 9.6V7.5h-.4A1.4 1.4 0 0 1 1.2 6.1V3.2a1.4 1.4 0 0 1 1.4-1.4z"/><path d="M12.4 6h1a1.4 1.4 0 0 1 1.4 1.4v2.9a1.4 1.4 0 0 1-1.4 1.4H13v2.3l-2.6-2.3H8a1.4 1.4 0 0 1-1.4-1.4V9.9"/></svg>
+            <svg class="ic-mic" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1v8"/><rect x="6" y="1" width="4" height="8" rx="2"/><path d="M3.5 7a4.5 4.5 0 0 0 9 0"/><path d="M8 13v2"/></svg>
+            <svg class="ic-speaker" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6v4h2.6L8 13V3L4.6 6z"/><path d="M10.5 5.8a3.2 3.2 0 0 1 0 4.4M12.5 3.8a6 6 0 0 1 0 8.4"/></svg>
           </button>
           <div id="input-container">
             <textarea id="chat-input" rows="1" placeholder="Type a message..." disabled autofocus></textarea>

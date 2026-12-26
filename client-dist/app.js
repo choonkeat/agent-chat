@@ -245,6 +245,10 @@ var voiceMode = false;
 var voiceRecognition = null;
 var selectedVoice = null;
 var isSpeaking = false;
+var stopSpeech = null;   // silences the running speakText for good, set while it runs
+var aloudMode = false;   // "Speak messages aloud": replies are read out, mic off
+var aloudQueue = [];     // replies that arrived while another was being read
+var aloudMissed = null;  // last reply seen while a reconnect streams history
 var isListening = false;
 var micRetryCount = 0;
 var micRetryMax = 5;
@@ -1102,7 +1106,7 @@ function runBubbleAction(action, bubble) {
   } else if (action === 'speak') {
     // This click is a user gesture — it unlocks iOS TTS.
     ttsUnlocked = true;
-    speakText(bubble.innerText, function () {});
+    speakText(bubble.innerText, readNextAloud);
   } else if (action === 'fork') {
     // New tab keeps the live session alive; any server-side fork error lands in
     // a throwaway tab (see task notes).
@@ -5380,7 +5384,7 @@ function speakText(text, onDone) {
   if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
   isSpeaking = true;
   btnVoice.classList.add('speaking');
-  addSystemBubble('Speaking...');
+  if (!aloudMode) addSystemBubble('Speaking...');
   var ttsStart = Date.now();
   var done = false;
   var keepAlive = null; // (B) periodic resume() to defeat Chrome's ~15s silent-stop bug
@@ -5388,12 +5392,21 @@ function speakText(text, onDone) {
     if (done) return;
     done = true;
     isSpeaking = false;
+    stopSpeech = null;
     btnVoice.classList.remove('speaking');
     if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
     if (keepAlive) { clearInterval(keepAlive); keepAlive = null; }
     console.log('[' + ts() + '] TTS finished (' + reason + ') after ' + (Date.now() - ttsStart) + 'ms');
     if (onDone) onDone();
   }
+
+  // cancel() alone is not enough: Safari then fires onend, which would start
+  // the next chunk. Finish first, so the late events are ignored.
+  stopSpeech = function() {
+    onDone = null;
+    finish('stopped');
+    speechSynthesis.cancel();
+  };
 
   var chunks = splitIntoChunks(text);
   console.log('[' + ts() + '] TTS splitting into ' + chunks.length + ' chunks');
@@ -5746,6 +5759,7 @@ function enableVoiceMode() {
     // SpeechRecognition manages its own audio capture.
     stream.getTracks().forEach(function(t) { t.stop(); });
     voiceMode = true;
+    showVoiceMode('conversation');
     micRetryCount = 0;
     btnVoice.classList.add('active');
     voiceControls.classList.add('visible');
@@ -5783,6 +5797,7 @@ function enableVoiceMode() {
 
 function disableVoiceMode() {
   voiceMode = false;
+  showVoiceMode('off');
   btnVoice.classList.remove('active', 'speaking');
   voiceControls.classList.remove('visible');
   if (micRetryTimer) { clearTimeout(micRetryTimer); micRetryTimer = null; }
@@ -5799,7 +5814,64 @@ function disableVoiceMode() {
   ttsQueue = [];
 }
 
+// --- Voice button: the 2-choice menu, and which mode is on ---
+
+function showVoiceMode(mode) {
+  btnVoice.dataset.mode = mode;
+  var label = mode === 'conversation' ? 'Stop conversation mode'
+    : mode === 'aloud' ? 'Stop speaking messages aloud' : 'Voice';
+  btnVoice.title = label;
+  btnVoice.setAttribute('aria-label', label);
+}
+
+var ICON_CONVERSATION = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="6" y="1" width="4" height="8" rx="2"/><path d="M3.5 7a4.5 4.5 0 0 0 9 0M8 12v3"/></svg>';
+var ICON_ALOUD = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6v4h2.6L8 13V3L4.6 6z"/><path d="M10.5 5.8a3.2 3.2 0 0 1 0 4.4M12.5 3.8a6 6 0 0 1 0 8.4"/></svg>';
+var voiceMenu = null;
+
+function closeVoiceMenu() {
+  if (!voiceMenu) return;
+  voiceMenu.remove();
+  voiceMenu = null;
+  btnVoice.setAttribute('aria-expanded', 'false');
+}
+
+function openVoiceMenu() {
+  voiceMenu = document.createElement('div');
+  voiceMenu.id = 'voice-menu';
+  voiceMenu.className = 'bubble-menu';
+  var talk = makeMenuItem('conversation', 'Conversation mode', ICON_CONVERSATION);
+  var aloud = makeMenuItem('aloud', 'Speak messages aloud', ICON_ALOUD);
+  // Both start speech or the mic, which a browser only allows inside a tap:
+  // call them straight from the click, never from a timer.
+  talk.addEventListener('click', function() { closeVoiceMenu(); enableVoiceMode(); });
+  aloud.addEventListener('click', function() { closeVoiceMenu(); enableAloudMode(); });
+  voiceMenu.appendChild(talk);
+  voiceMenu.appendChild(aloud);
+  document.body.appendChild(voiceMenu);
+  positionMenuBelow(voiceMenu, btnVoice); // flips above: the button is at the bottom
+  btnVoice.setAttribute('aria-expanded', 'true');
+}
+
+// pointerdown, not click: iOS sends no click for a tap on plain text.
+document.addEventListener('pointerdown', function(e) {
+  if (voiceMenu && !voiceMenu.contains(e.target) && !btnVoice.contains(e.target)) closeVoiceMenu();
+});
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape') closeVoiceMenu();
+});
+// Follow the button: the iPad keyboard closing on this very tap is a resize.
+window.addEventListener('resize', function() {
+  if (voiceMenu) positionMenuBelow(voiceMenu, btnVoice);
+});
+
 btnVoice.addEventListener('click', function() {
+  if (voiceMenu) { closeVoiceMenu(); return; }
+  if (aloudMode) { disableAloudMode(); return; }
+  if (isSpeaking && !voiceMode) {
+    // One message's own "Speak aloud": just quiet, and the mic stays off.
+    if (stopSpeech) stopSpeech();
+    return;
+  }
   if (isSpeaking) {
     // Interrupt TTS — cancel speech, clear queue, go back to listening
     speechSynthesis.cancel();
@@ -5813,10 +5885,142 @@ btnVoice.addEventListener('click', function() {
   }
   if (voiceMode) {
     disableVoiceMode();
+  } else if (starterMode || asideMode) {
+    enableVoiceMode(); // no replies to read out here, so only the mic applies
   } else {
-    enableVoiceMode();
+    openVoiceMenu();
   }
 });
+
+// --- Speak messages aloud ---
+// The user types; the agent's replies are read out. Stopping the speech is
+// local to this page: nothing is sent, so the agent's work goes on.
+
+function enableAloudMode() {
+  if (typeof speechSynthesis === 'undefined') {
+    addSystemBubble('This browser cannot speak messages aloud');
+    return;
+  }
+  if (stopSpeech) stopSpeech();
+  aloudMode = true;
+  aloudQueue = [];
+  aloudMissed = null;
+  showVoiceMode('aloud');
+  voiceControls.classList.add('visible');
+  // Speaking inside the tap is what lets iOS speak later replies without one.
+  // It also tells the user that sound works.
+  var started = false;
+  var hello = new SpeechSynthesisUtterance('Speaking messages aloud');
+  if (selectedVoice) hello.voice = selectedVoice;
+  hello.onstart = hello.onend = function() { started = true; ttsUnlocked = true; };
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+  speechSynthesis.speak(hello);
+  setTimeout(function() {
+    if (aloudMode && !started) {
+      addSystemBubble('This browser is not speaking. Tap the speaker icon to turn it off, then try again.');
+    }
+  }, 3000);
+}
+
+function disableAloudMode() {
+  aloudMode = false;
+  hushAloud();
+  aloudMissed = null;
+  ttsUnlocked = false;
+  showVoiceMode('off');
+  voiceControls.classList.remove('visible');
+}
+
+// Quiet now. The mode stays on, so the next reply is read.
+function hushAloud() {
+  aloudQueue = [];
+  if (stopSpeech) stopSpeech();
+  else if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+}
+
+// Typing or tapping stops the speech. "click" and not "pointerdown", so that
+// scrolling along while listening does not. On #chat and not document: iOS
+// sends no click for plain text when only document or body listens.
+function hushOnUse(e) {
+  if (aloudMode && isSpeaking && !btnVoice.contains(e.target)) hushAloud();
+}
+chatEl.addEventListener('click', hushOnUse, true);
+chatInput.addEventListener('input', hushOnUse);
+chatInput.addEventListener('keydown', hushOnUse);
+
+// A reply is a message that hands the turn back. Progress updates are not read.
+function hearReply(data) {
+  if (!aloudMode) return;
+  if (!(data.quick_replies && data.quick_replies.length > 0) && !isForkableTool(data.agent_tool_name)) return;
+  var reply = { text: data.text || '', filePaths: data.file_paths };
+  // A reconnect streams what was missed (a locked iPad): read only the last.
+  if (historyStreaming) { aloudMissed = reply; return; }
+  if (isSpeaking) aloudQueue.push(reply);
+  else speakReply(reply);
+}
+
+function speakReply(reply) {
+  var words = spokenText(reply.text, reply.filePaths);
+  if (reply.text && !words) words = 'The reply has only code, tables or links.';
+  if (words) speakText(words, readNextAloud);
+  else readNextAloud();
+}
+
+function readNextAloud() {
+  if (aloudMode && aloudQueue.length > 0) speakReply(aloudQueue.shift());
+}
+
+var UNSPOKEN_TAGS = { PRE: 1, TABLE: 1, SVG: 1, IMG: 1, VIDEO: 1, AUDIO: 1, BUTTON: 1, STYLE: 1, SCRIPT: 1 };
+var BLOCK_TAGS = { P: 1, DIV: 1, LI: 1, UL: 1, OL: 1, BLOCKQUOTE: 1, BR: 1, HR: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1 };
+
+/** The words of a reply worth hearing: its main text without code blocks,
+    tables and web addresses. A link is heard by its words, a file path by its
+    file name, and a uuid by its first four characters. */
+function spokenText(markdown, filePaths) {
+  // An inert document: a detached element would fetch the images again.
+  var doc = new DOMParser().parseFromString(renderMarkdown(markdown, filePaths), 'text/html');
+  var out = '';
+  // End a block as a sentence, or a heading runs into the text below it.
+  function endBlock() {
+    out = out.replace(/\s+$/, '');
+    if (out && !/[.!?;:,]$/.test(out)) out += '.';
+    if (out) out += ' ';
+  }
+  function walk(node) {
+    for (var c = node.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 3) {
+        c.nodeValue.split('\n').forEach(function(line, i) {
+          if (i > 0) endBlock();
+          out += line;
+        });
+        continue;
+      }
+      if (c.nodeType !== 1) continue;
+      if (UNSPOKEN_TAGS[c.tagName.toUpperCase()]) {
+        if (c.tagName === 'PRE' || c.tagName === 'TABLE') endBlock();
+        continue;
+      }
+      var block = BLOCK_TAGS[c.tagName];
+      if (block) endBlock();
+      if (c.tagName === 'LI' && node.tagName === 'OL') {
+        out += (c.value || node.start + Array.prototype.indexOf.call(node.children, c)) + '. ';
+      }
+      walk(c);
+      if (block) endBlock();
+    }
+  }
+  walk(doc.body);
+  endBlock();
+  out = out
+    .replace(/(?:https?:\/\/|www\.)[^\s]+/gi, ' ')
+    .replace(/(^|[\s("'])(?:~|\.{1,2})?\/(?:[\w.@+-]+\/)*([\w.@+-]+)/g, '$1$2')
+    .replace(/(^|[\s("'])(?:[\w.@+-]+\/)+([\w@+-][\w.@+-]*\.[a-z]\w*)/gi, '$1$2')
+    .replace(/(?:\buuid:?\s+)?\b([0-9a-f]{4})[0-9a-f]{4}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, function(_, head) {
+      return 'uuid ' + head.split('').join(' ');
+    })
+    .replace(/\s+/g, ' ').trim();
+  return /[^\s\d.,:;!?()'"-]/.test(out) ? out : '';
+}
 
 // --- TTS queue: speak verbal replies sequentially without interrupting ---
 
@@ -6115,6 +6319,8 @@ function connect() {
           }
         }
         connectQuickReplies = null;
+        if (aloudMode && aloudMissed) hearReply({ text: aloudMissed.text, file_paths: aloudMissed.filePaths, agent_tool_name: 'send_message' });
+        aloudMissed = null;
         break;
 
       case 'agentMessage':
@@ -6125,13 +6331,17 @@ function connect() {
         if (data.quick_replies && data.quick_replies.length > 0) {
           enableInput(data.quick_replies);
         }
+        hearReply(data);
         break;
 
       case 'verbalReply':
         console.log('[' + ts() + '] Verbal reply received: "' + data.text + '", ttsUnlocked=' + ttsUnlocked + ', isSpeaking=' + isSpeaking);
         var isProgress = !(data.quick_replies && data.quick_replies.length > 0);
         addAgentMessage(data.text || '', data.files, isProgress ? 'voice brb' : 'voice lmk', data.ts, data.seq, isForkableTool(data.agent_tool_name), data.file_paths);
-        if (isSpeaking) {
+        if (aloudMode) {
+          if (!isProgress) enableInput(data.quick_replies);
+          hearReply(data);
+        } else if (isSpeaking) {
           console.log('[' + ts() + '] TTS busy — queuing reply');
           ttsQueue.push({ text: data.text || '', quickReplies: data.quick_replies });
         } else {

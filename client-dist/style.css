@@ -1258,6 +1258,24 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   transition: color 0.15s, background 0.15s, box-shadow 0.15s;
 }
 
+/* One icon at a time: two bubbles (tap for the menu), a mic, or a speaker.
+   The starter box and a side question have no replies to read out, so there
+   the button is the plain mic. */
+#btn-voice svg {
+  display: none;
+}
+#btn-voice[data-mode="off"] .ic-talk,
+#btn-voice[data-mode="conversation"] .ic-mic,
+#btn-voice[data-mode="aloud"] .ic-speaker,
+.starter-mode #btn-voice[data-mode="off"] .ic-mic,
+.aside-mode #btn-voice[data-mode="off"] .ic-mic {
+  display: block;
+}
+.starter-mode #btn-voice .ic-talk,
+.aside-mode #btn-voice .ic-talk {
+  display: none !important;
+}
+
 #btn-voice:hover {
   background: var(--bg-elevated);
   color: var(--text-secondary);
@@ -1283,6 +1301,12 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
 @keyframes voiceHearing {
   0%, 100% { box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.5); }
   50% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0.1); }
+}
+
+#btn-voice[data-mode="aloud"] {
+  color: #3b82f6;
+  background: rgba(59, 130, 246, 0.1);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3);
 }
 
 #btn-voice.speaking {
