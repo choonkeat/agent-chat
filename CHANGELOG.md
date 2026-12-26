@@ -2,7 +2,7 @@
 
 All notable changes to agent-chat are documented in this file.
 
-## [0.29.0] — Unreleased
+## [0.29.0] — 2026-12-26
 
 ### Changes
 - **When another agent session writes in your chat, everyone gets a name and
