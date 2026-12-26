@@ -216,6 +216,7 @@ test('voice and speed are in the menu, also while speaking, and every session re
   await page.locator('#btn-voice').click();
 
   await speakAloud();
+  expect(await page.evaluate(() => window.hello[0])).toMatchObject({ text: 'Speaking messages aloud', rate: 1.5 });
   await reply('A reply to hear');
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => window.said[0].rate)).toBe(1.5);
@@ -239,6 +240,135 @@ test('voice and speed are in the menu, also while speaking, and every session re
   await page.locator('#btn-voice').click();
   await expect(page.locator('#rate-select')).toHaveValue('2');
   await expect(page.locator('#voice-select option:checked')).toHaveText('Other (en-GB)');
+});
+
+test('behind the tunnel, where each session has its own hostname, settings are shared', async () => {
+  const at = (port) => server.url.replace('localhost', `${port}.box.localhost`);
+  // A choice an older version saved for one hostname only.
+  await gotoRetry(page, at(4001));
+  await page.evaluate(() => { document.cookie = 'agent-chat-speech-rate=0.75; path=/; max-age=9999'; });
+
+  await gotoRetry(page, at(4002));
+  await page.locator('#btn-voice').click();
+  await page.locator('#rate-select').selectOption('1.12');
+  await page.locator('#voice-select').selectOption({ label: 'Other (en-GB)' });
+
+  for (const port of [4003, 4001]) {
+    await gotoRetry(page, at(port));
+    await page.locator('#btn-voice').click();
+    await expect(page.locator('#rate-select')).toHaveValue('1.12');
+    await expect(page.locator('#voice-select option:checked')).toHaveText('Other (en-GB)');
+  }
+
+  // Changing it on the hostname that had its own reaches the others.
+  await page.locator('#rate-select').selectOption('1.5');
+  await gotoRetry(page, at(4002));
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#rate-select')).toHaveValue('1.5');
+
+  // The homepage's chat has no port in its hostname. It shares both ways.
+  await gotoRetry(page, server.url.replace('localhost', 'box.localhost'));
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#rate-select')).toHaveValue('1.5');
+  await page.locator('#rate-select').selectOption('2');
+  await gotoRetry(page, at(4003));
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#rate-select')).toHaveValue('2');
+});
+
+test('every way swe-swe is reached maps to one place for the settings', async () => {
+  const domains = {
+    'localhost': '', '127.0.0.1': '', '192.168.1.5': '', '[::1]': '', 'mybox': '', '24003.localhost': '24003.localhost',
+    'mybox.tail-scale.ts.net': 'mybox.tail-scale.ts.net',
+    'box.tunnel.example.com': 'box.tunnel.example.com', '24003.box.tunnel.example.com': 'box.tunnel.example.com',
+    'example.com': 'example.com', '1977.example.com': 'example.com',
+    '127.0.0.1.sslip.io': '127.0.0.1.sslip.io', '24003.127.0.0.1.sslip.io': '127.0.0.1.sslip.io',
+  };
+  const got = await page.evaluate((hosts) => hosts.map((h) => [h, window.settingsCookieDomain(h)]), Object.keys(domains));
+  expect(Object.fromEntries(got)).toEqual(domains);
+});
+
+test('speaking is one setting for every session, and the one looked at last speaks', async ({}, info) => {
+  const at = (port) => server.url.replace('localhost', `${port}.box.localhost`);
+  const on = (p) => ({
+    mode: () => p.locator('#btn-voice').getAttribute('data-mode'),
+    said: () => p.evaluate(() => window.said.map((s) => s.text).filter((t) => t.trim())),
+    reply: (text) => p.evaluate((e) => window.activeWs.onmessage({ data: JSON.stringify(e) }),
+      { type: 'agentMessage', text, ts: Date.now(), quick_replies: ['OK'] }),
+    look: () => p.locator('#messages').click({ position: { x: 5, y: 5 } }),
+  });
+  await gotoRetry(page, at(4001));
+  await expect(page.locator('#chat-input')).toBeEnabled();
+  await page.waitForTimeout(500);
+  await speakAloud();
+  const a = on(page);
+
+  // A new session has it on, says nothing by itself, and is silent until a tap.
+  const second = await context.newPage();
+  await gotoRetry(second, at(4002));
+  await expect(second.locator('#chat-input')).toBeEnabled();
+  await second.waitForTimeout(500);
+  const b = on(second);
+  expect(await b.mode()).toBe('aloud');
+  await expect(second.locator('#btn-voice')).toHaveClass(/needs-tap/);
+  await second.screenshot({ path: info.outputPath('needs-tap.png') });
+  await b.reply('Before the tap');
+  await second.waitForTimeout(300);
+  expect(await second.evaluate(() => window.said)).toEqual([]);
+  await b.look();
+  await expect(second.locator('#btn-voice')).not.toHaveClass(/needs-tap/);
+  // The browser is asked inside the tap, with nothing to hear.
+  expect(await second.evaluate(() => window.said)).toMatchObject([{ text: ' ', inTap: true }]);
+  await second.evaluate(() => window.endSpeech());
+
+  // Both get a message: only the one looked at last speaks.
+  await a.reply('From the first');
+  await b.reply('From the second');
+  await second.waitForTimeout(300);
+  expect(await a.said()).toEqual([]);
+  expect(await b.said()).toEqual(['From the second.']);
+
+  // Going back to the first quiets the second, mid-message.
+  await a.look();
+  await expect(second.locator('#btn-voice')).not.toHaveClass(/speaking/, { timeout: 5000 });
+  await a.reply('First again');
+  await b.reply('Not heard');
+  await page.waitForTimeout(300);
+  expect(await a.said()).toEqual(['First again.']);
+  expect(await b.said()).toEqual(['From the second.']);
+
+  // Off in the second is off in the first, which stops where it is.
+  await second.locator('#btn-voice').click();
+  await second.getByRole('button', { name: 'Stop speaking messages' }).click();
+  await expect(page.locator('#btn-voice')).toHaveAttribute('data-mode', 'off', { timeout: 5000 });
+  await expect(page.locator('#btn-voice')).not.toHaveClass(/speaking/);
+  await a.look();
+  await a.reply('Off now');
+  await page.waitForTimeout(300);
+  expect(await a.mode()).toBe('off');
+  expect(await a.said()).toEqual(['First again.']);
+  await gotoRetry(second, at(4003));
+  await second.waitForTimeout(500);
+  expect(await b.mode()).toBe('off');
+});
+
+test('Conversation mode is of one session, and leaves speaking on for the others', async () => {
+  await speakAloud();
+  await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Conversation mode' }).click();
+  await expect(page.locator('#btn-voice')).toHaveAttribute('data-mode', 'conversation');
+  await page.waitForTimeout(1300); // past the next look at the cookies
+  expect(await mode()).toBe('conversation');
+
+  const second = await context.newPage();
+  await gotoRetry(second, server.url);
+  await expect(second.locator('#btn-voice')).toHaveAttribute('data-mode', 'aloud');
+  expect(await second.evaluate(() => window.mics)).toBe(0);
+
+  // Done talking: this session follows the shared setting again.
+  await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Stop conversation mode' }).click();
+  expect(await mode()).toBe('aloud');
 });
 
 test('progress updates are read too, in order with the reply', async () => {

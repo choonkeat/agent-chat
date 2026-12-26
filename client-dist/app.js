@@ -10,6 +10,50 @@ function getCookie(name) {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+// The domain the settings cookies are kept on; '' means this exact host.
+// Cookies ignore the port, so sessions told apart by port share them anyway.
+// Behind the swe-swe tunnel (or a wildcard domain) a session is a hostname
+// instead, "{port}.{publicHostname}", while the homepage's chat is on
+// publicHostname itself. Dropping the port label gives all of them one domain.
+// Four digits or more, so that the IP address in 127.0.0.1.sslip.io stays whole.
+function settingsCookieDomain(host) {
+  var base = host.replace(/^\d{4,5}\.(?=[^.]+\.)/, '');
+  return /[a-z]/i.test(base) && /[^.]\.[^.]/.test(base) && base.indexOf(':') < 0 ? base : '';
+}
+
+/** Returns false when the browser did not keep it (too big, privacy mode). */
+function writeSettingCookie(name, value) {
+  var rest = '; path=/; max-age=' + 60 * 60 * 24 * 365 + '; SameSite=Lax';
+  var pair = name + '=' + encodeURIComponent(value);
+  var domain = settingsCookieDomain(location.hostname);
+  try {
+    if (domain) {
+      // A cookie of this host alone would hide the shared one.
+      document.cookie = name + '=; path=/; max-age=0';
+      document.cookie = pair + '; domain=' + domain + rest;
+      if (getCookie(name) === value) return true;
+    }
+    document.cookie = pair + rest;
+    return getCookie(name) === value;
+  } catch (e) { return false; }
+}
+
+// Up to 0.30.0 these cookies were always of one host. Share what this host has,
+// unless a shared value exists already: then that one wins.
+(function shareSettingCookies() {
+  if (!settingsCookieDomain(location.hostname)) return;
+  var themeName = (typeof THEME_COOKIE_NAME !== 'undefined') ? THEME_COOKIE_NAME : 'agent-chat-theme';
+  var count = {};
+  document.cookie.split('; ').forEach(function(c) {
+    var name = c.split('=')[0];
+    if (name.indexOf('agent-chat-') === 0 && name !== themeName) count[name] = (count[name] || 0) + 1;
+  });
+  Object.keys(count).forEach(function(name) {
+    if (count[name] > 1) document.cookie = name + '=; path=/; max-age=0';
+    else writeSettingCookie(name, getCookie(name));
+  });
+})();
+
 function applyTheme() {
   var cookieName = (typeof THEME_COOKIE_NAME !== 'undefined') ? THEME_COOKIE_NAME : 'agent-chat-theme';
   var theme = getCookie(cookieName) || 'dark';
@@ -245,12 +289,14 @@ var motdShown = false; // show MOTD tip only once per page load
 
 // --- Voice mode state ---
 var voiceMode = false;
+var voiceStarting = false; // waiting for the mic permission
 var voiceRecognition = null;
 var selectedVoice = null;
 var speechRate = 1;
 var isSpeaking = false;
 var stopSpeech = null;   // silences the running speakText for good and returns its onDone, uncalled; set while it runs
 var aloudMode = false;   // "Speak messages aloud": messages are read out, mic off
+var aloudAllowed = false; // this page was tapped, so the browser lets it speak
 var aloudQueue = [];     // replies that arrived while another was being read
 var aloudMissed = null;  // last reply seen while a reconnect streams history
 var isListening = false;
@@ -2967,7 +3013,7 @@ function getDing() {
 }
 
 function setDing(on) {
-  writeStyleCookie(DING_COOKIE, on ? '1' : '0');
+  writeSettingCookie(DING_COOKIE, on ? '1' : '0');
 }
 
 function dingIfLongRun(elapsedMs) {
@@ -4792,7 +4838,7 @@ voiceSelect.addEventListener('change', function() {
   var idx = parseInt(voiceSelect.value);
   if (voices[idx]) {
     selectedVoice = voices[idx];
-    writeStyleCookie(VOICE_COOKIE, selectedVoice.name);
+    writeSettingCookie(VOICE_COOKIE, selectedVoice.name);
     previewSpeech(selectedVoice.name + ', OK');
   }
 });
@@ -4812,7 +4858,7 @@ function loadSpeechRate() {
 loadSpeechRate();
 rateSelect.addEventListener('change', function() {
   speechRate = parseFloat(rateSelect.value);
-  writeStyleCookie(RATE_COOKIE, String(speechRate));
+  writeSettingCookie(RATE_COOKIE, String(speechRate));
   previewSpeech('This is the new speed');
 });
 
@@ -4844,7 +4890,6 @@ function previewSpeech(words) {
 // just a list of instructions — which is what lets several of them combine.
 
 var MSG_STYLE_COOKIE = 'agent-chat-msg-style';
-var MSG_STYLE_MAX_AGE = 60 * 60 * 24 * 365;
 var msgStylePresets = {
   concise: 'Reply as concisely as possible: short sentences, no preamble, no recap. Get straight to the point.',
   nontechnical: 'Explain in plain, non-technical language a non-engineer can follow. Avoid jargon; if a technical term is unavoidable, define it in one short phrase. Don\'t use analogies.',
@@ -4867,7 +4912,7 @@ function getMsgStyle() {
 }
 
 function setMsgStyle(v) {
-  writeStyleCookie(MSG_STYLE_COOKIE, (v || '').trim());
+  writeSettingCookie(MSG_STYLE_COOKIE, (v || '').trim());
 }
 
 // --- Conversation context only ---
@@ -4920,7 +4965,7 @@ function setCtxOnly(on) {
   ctxOnlySession = on ? '1' : '0';
   // Also the seed for the next chat started in this browser — the setting still
   // travels forward, it just stops reaching back into chats already running.
-  writeStyleCookie(CTX_ONLY_COOKIE, on ? '1' : '0');
+  writeSettingCookie(CTX_ONLY_COOKIE, on ? '1' : '0');
   // Best effort: an older server has no such route, and the cookie alone then
   // behaves exactly as it did before this became per-chat.
   try {
@@ -4930,14 +4975,6 @@ function setCtxOnly(on) {
       body: JSON.stringify({ on: on })
     }).catch(function () { /* offline or old server — cookie carries it */ });
   } catch (e) { /* no fetch — same fallback */ }
-}
-
-function writeStyleCookie(name, value) {
-  try {
-    document.cookie = name + '=' + encodeURIComponent(value) +
-      '; path=/; max-age=' + MSG_STYLE_MAX_AGE + '; SameSite=Lax';
-    return getCookie(name) === value;
-  } catch (e) { return false; /* privacy mode */ }
 }
 
 // --- Saved custom styles ---
@@ -4963,7 +5000,7 @@ function getSavedStyles() {
 function putSavedStyles(list) {
   var json = JSON.stringify(list);
   if (encodeURIComponent(json).length > MSG_STYLES_MAX) return false;
-  return writeStyleCookie(MSG_STYLES_COOKIE, json);
+  return writeSettingCookie(MSG_STYLES_COOKIE, json);
 }
 
 /** Save under `name`, replacing any style already using that name. */
@@ -5227,7 +5264,7 @@ function syncWhatsNewDot() {
 }
 
 function markWhatsNewSeen() {
-  if (whatsNewLatest) writeStyleCookie(WHATS_NEW_COOKIE, whatsNewLatest);
+  if (whatsNewLatest) writeSettingCookie(WHATS_NEW_COOKIE, whatsNewLatest);
   syncWhatsNewDot();
 }
 
@@ -5258,7 +5295,7 @@ function closeWhatsNew() {
 }
 
 if (btnWhatsNew) {
-  if (whatsNewLatest && !getCookie(WHATS_NEW_COOKIE)) writeStyleCookie(WHATS_NEW_COOKIE, whatsNewLatest);
+  if (whatsNewLatest && !getCookie(WHATS_NEW_COOKIE)) writeSettingCookie(WHATS_NEW_COOKIE, whatsNewLatest);
   syncWhatsNewDot();
   btnWhatsNew.addEventListener('click', function () {
     if (whatsNewPanel.hidden) openWhatsNew(); else closeWhatsNew();
@@ -5783,6 +5820,7 @@ function stopListening() {
 }
 
 function enableVoiceMode() {
+  voiceStarting = true;
   // Warm up speechSynthesis SYNCHRONOUSLY in the click handler, BEFORE the
   // async getUserMedia call. Some browsers lose user activation after the mic
   // permission dialog, causing speak() inside .then() to be silently blocked.
@@ -5792,6 +5830,7 @@ function enableVoiceMode() {
     var warmup = new SpeechSynthesisUtterance('Ready');
     warmup.volume = 1.0;
     if (selectedVoice) warmup.voice = selectedVoice;
+    warmup.rate = speechRate;
     warmup.onend = function() {
       console.log('[' + ts() + '] TTS warmup completed');
       ttsUnlocked = true;
@@ -5817,6 +5856,7 @@ function enableVoiceMode() {
     // SpeechRecognition manages its own audio capture.
     stream.getTracks().forEach(function(t) { t.stop(); });
     voiceMode = true;
+    voiceStarting = false;
     showVoiceMode('conversation');
     micRetryCount = 0;
     btnVoice.classList.add('active');
@@ -5828,6 +5868,7 @@ function enableVoiceMode() {
       var fallbackWarmup = new SpeechSynthesisUtterance('Ready');
       fallbackWarmup.volume = 1.0;
       if (selectedVoice) fallbackWarmup.voice = selectedVoice;
+      fallbackWarmup.rate = speechRate;
       fallbackWarmup.onend = function() {
         console.log('[' + ts() + '] TTS fallback warmup completed');
         ttsUnlocked = true;
@@ -5848,6 +5889,8 @@ function enableVoiceMode() {
     setTimeout(startListening, 300);
   }).catch(function(err) {
     console.error('Microphone permission denied:', err);
+    voiceStarting = false;
+    syncAloud();
     addSystemBubble('Mic permission denied: ' + err.message);
   });
 }
@@ -5875,7 +5918,9 @@ function disableVoiceMode() {
 
 function showVoiceMode(mode) {
   btnVoice.dataset.mode = mode;
-  var label = mode === 'conversation' ? 'Conversation mode is on'
+  var needsTap = mode === 'aloud' && !aloudAllowed;
+  btnVoice.classList.toggle('needs-tap', needsTap);
+  var label = needsTap ? 'Tap anywhere in this chat to hear its messages' : mode === 'conversation' ? 'Conversation mode is on'
     : mode === 'aloud' ? 'Speaking messages aloud' : 'Voice';
   btnVoice.title = label;
   btnVoice.setAttribute('aria-label', label);
@@ -5914,8 +5959,9 @@ function openVoiceMenu() {
   // call them straight from the click, never from a timer.
   talk.addEventListener('click', function() {
     closeVoiceMenu();
-    if (voiceMode) { disableVoiceMode(); return; }
-    if (aloudMode) disableAloudMode();
+    if (voiceMode) { disableVoiceMode(); syncAloud(); return; }
+    // Conversation mode is of this session alone: the others keep speaking.
+    if (aloudMode) { hushAloud(); leaveAloudMode(); }
     enableVoiceMode();
   });
   aloud.addEventListener('click', function() {
@@ -5973,6 +6019,59 @@ btnVoice.addEventListener('click', function() {
 // --- Speak messages aloud ---
 // The user types; messages from the agent and from others are read out. Stopping the speech is
 // local to this page: nothing is sent, so the agent's work goes on.
+//
+// On or off is one setting for every session, kept in a cookie. Sessions are
+// different origins, so no event tells one page what another did: each looks at
+// the cookies every second and before it reads. Of the pages open, only the one
+// the user looked at last speaks, also while it is in the background.
+var ALOUD_COOKIE = 'agent-chat-aloud';
+var ALOUD_PAGE_COOKIE = 'agent-chat-aloud-page';
+var aloudPageId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+/** Follow the shared setting. No cookie (privacy mode) leaves this page as it is. */
+function syncAloud() {
+  if (starterMode || voiceMode || voiceStarting || typeof speechSynthesis === 'undefined') return;
+  var want = getCookie(ALOUD_COOKIE);
+  if (want === '1' && !aloudMode) {
+    // Without a touch screen any earlier click or key will do. iOS wants
+    // speech started inside a tap, see allowAloud.
+    if (navigator.maxTouchPoints === 0 && navigator.userActivation && navigator.userActivation.hasBeenActive) aloudAllowed = true;
+    aloudMode = true;
+    aloudQueue = [];
+    aloudMissed = null;
+    showVoiceMode('aloud');
+  } else if (want === '0' && aloudMode) {
+    leaveAloudMode();
+  }
+}
+
+function isAloudPage() {
+  var page = getCookie(ALOUD_PAGE_COOKIE);
+  return !page || page === aloudPageId;
+}
+
+/** The user is looking at this page: it is the one to speak from now on. */
+function lookedAt() {
+  if (starterMode) return;
+  if (getCookie(ALOUD_PAGE_COOKIE) !== aloudPageId) writeSettingCookie(ALOUD_PAGE_COOKIE, aloudPageId);
+  syncAloud();
+}
+
+function mayReadAloud() {
+  syncAloud();
+  return aloudMode && aloudAllowed && isAloudPage();
+}
+
+/** Speak nothing, inside a tap: lets a page that found the mode on speak later. */
+function allowAloud() {
+  if (!aloudMode || aloudAllowed) return;
+  aloudAllowed = true;
+  showVoiceMode('aloud');
+  if (isSpeaking || speechSynthesis.speaking || speechSynthesis.pending) return;
+  var silence = new SpeechSynthesisUtterance(' ');
+  silence.volume = 0;
+  speechSynthesis.speak(silence);
+}
 
 function enableAloudMode() {
   if (typeof speechSynthesis === 'undefined') {
@@ -5980,7 +6079,10 @@ function enableAloudMode() {
     return;
   }
   if (stopSpeech) stopSpeech();
+  writeSettingCookie(ALOUD_COOKIE, '1');
+  lookedAt();
   aloudMode = true;
+  aloudAllowed = true;
   aloudQueue = [];
   aloudMissed = null;
   showVoiceMode('aloud');
@@ -5989,6 +6091,7 @@ function enableAloudMode() {
   var started = false;
   var hello = new SpeechSynthesisUtterance('Speaking messages aloud');
   if (selectedVoice) hello.voice = selectedVoice;
+  hello.rate = speechRate;
   hello.onstart = hello.onend = function() { started = true; ttsUnlocked = true; };
   if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   speechSynthesis.speak(hello);
@@ -6000,8 +6103,16 @@ function enableAloudMode() {
 }
 
 function disableAloudMode() {
-  aloudMode = false;
+  writeSettingCookie(ALOUD_COOKIE, '0');
   hushAloud();
+  leaveAloudMode();
+}
+
+// No cancel() here: another session's page may be the one speaking.
+function leaveAloudMode() {
+  aloudMode = false;
+  aloudQueue = [];
+  if (stopSpeech) stopSpeech();
   aloudMissed = null;
   ttsUnlocked = false;
   showVoiceMode('off');
@@ -6023,19 +6134,35 @@ function hushOnUse(e) {
 chatEl.addEventListener('click', hushOnUse, true);
 chatInput.addEventListener('input', hushOnUse);
 chatInput.addEventListener('keydown', hushOnUse);
+chatEl.addEventListener('click', allowAloud, true);
+chatInput.addEventListener('keydown', allowAloud);
+
+window.addEventListener('focus', lookedAt);
+document.addEventListener('pointerdown', lookedAt, true);
+document.addEventListener('keydown', lookedAt, true);
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') lookedAt();
+});
+setInterval(function() {
+  syncAloud();
+  if (aloudMode && isSpeaking && !isAloudPage()) {
+    aloudQueue = [];
+    if (stopSpeech) stopSpeech();
+  }
+}, 1000);
 
 // Everything the agent says is read, replies and progress updates alike, in
 // order. Notices from the server itself carry no tool name and stay silent.
 var SPOKEN_TOOLS = { send_message: 1, send_verbal_reply: 1, send_progress: 1, send_verbal_progress: 1 };
 function hearReply(data) {
-  if (!aloudMode) return;
+  if (!mayReadAloud()) return;
   if (!(data.quick_replies && data.quick_replies.length > 0) && !SPOKEN_TOOLS[data.agent_tool_name]) return;
   hear({ text: data.text || '', filePaths: data.file_paths });
 }
 
 /** Somebody else's message in this chat, read with their name first. */
 function hearOthers(bubble, text, filePaths) {
-  if (!aloudMode || !bubble) return;
+  if (!bubble || !mayReadAloud()) return;
   var who = speakerOf(bubble);
   if (who.side === 'mate') hear({ text: text, filePaths: filePaths, from: who.name || 'Someone' });
 }
@@ -6056,7 +6183,7 @@ function speakReply(reply) {
 }
 
 function readNextAloud() {
-  if (aloudMode && aloudQueue.length > 0) speakReply(aloudQueue.shift());
+  if (aloudQueue.length > 0 && mayReadAloud()) speakReply(aloudQueue.shift());
 }
 
 var UNSPOKEN_TAGS = { PRE: 1, TABLE: 1, SVG: 1, IMG: 1, VIDEO: 1, AUDIO: 1, BUTTON: 1, STYLE: 1, SCRIPT: 1 };
@@ -7464,6 +7591,9 @@ var STARTER_HOST_TRIGGERS = ['/', '@'];
 var starterCompleteId = 0;
 var starterSending = false;
 var starterNote = null;
+
+// A new page: follow the shared Speak messages aloud. Here, as it needs starterMode.
+if (document.visibilityState === 'visible') lookedAt(); else syncAloud();
 
 function postStarter(msg) {
   window.parent.postMessage(msg, new URL(parentBaseUrl).origin);

@@ -1308,6 +1308,8 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   background: rgba(59, 130, 246, 0.1);
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3);
 }
+/* On, but the browser stays silent until this page is tapped. */
+#btn-voice.needs-tap .ic-speaker { opacity: 0.45; }
 
 #btn-voice.speaking {
   color: #3b82f6;
