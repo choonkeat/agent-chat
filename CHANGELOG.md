@@ -2,6 +2,29 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [0.31.0] — 2026-12-26
+
+### Changes
+- **Speak messages aloud is now one setting for all your sessions**: turn it on
+  or off in one and the others follow. Only the session you looked at last
+  speaks. A new session needs one tap before the browser allows sound; its
+  speaker icon is faded until then.
+- **The screen stays on while messages are read aloud**, on phones and tablets,
+  until 30 minutes pass without a message, tap or speech (inside swe-swe, needs
+  a newer swe-swe).
+- **Progress updates and messages from other people are read too**, other
+  people's with their name first.
+- **Voice and speed are in the conversation icon's menu**, with a new 1.12x
+  speed. "Speaking messages aloud" and "Ready" now use your speed too.
+- **Failed speech is tried once more**, from the last word reached where the
+  browser reports words, or else from the part that failed.
+
+### Fixes
+- **Settings carry over between sessions that each have their own web address**,
+  such as through the swe-swe tunnel. This covers voice, speed, message style
+  and the ding.
+- **Stopping the speech yourself** no longer counts as an error.
+
 ## [0.30.0] — 2026-12-26
 
 ### Changes
