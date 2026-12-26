@@ -2,7 +2,7 @@
 
 All notable changes to agent-chat are documented in this file.
 
-## [Unreleased]
+## [0.33.0] — 2026-12-26
 
 ### Changes
 - **Come back to a chat and it reads the newest message you missed there**, once,
