@@ -320,16 +320,16 @@ func TestChatLogStreamEnvDisabled(t *testing.T) {
 	}
 }
 
-// TestChatLogStreamEscapesCwd: an export dir resolving outside cwd is a
-// misconfiguration — warning + feature off, never a crash, and nothing is
-// created in the escaping location.
+// TestChatLogStreamEscapesCwd: an export dir outside both cwd and the repo's
+// main checkout is a misconfiguration: no stream, an error main.go shows in the
+// chat, and nothing created in the escaping location.
 func TestChatLogStreamEscapesCwd(t *testing.T) {
 	cwd := t.TempDir()
 	outside := t.TempDir()
 	for _, dir := range []string{outside, "../escape"} {
 		s, err := initChatLogStream(dir, cwd, "sid", "", "claude", "v1", nil, time.Now())
-		if err != nil {
-			t.Errorf("escaping dir %q must disable, not error: %v", dir, err)
+		if err == nil || !strings.Contains(err.Error(), dir) {
+			t.Errorf("escaping dir %q: error %v must name the folder", dir, err)
 		}
 		if s != nil {
 			t.Errorf("escaping dir %q must return nil stream", dir)
@@ -344,6 +344,127 @@ func TestChatLogStreamEscapesCwd(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(cwd), "escape")); !os.IsNotExist(err) {
 		t.Errorf("relative escaping dir was created")
+	}
+}
+
+// gitRepoWithWorktree makes a repo with one commit and a worktree beside it.
+func gitRepoWithWorktree(t *testing.T) (mainDir, worktree string) {
+	t.Helper()
+	root := t.TempDir()
+	mainDir, worktree = filepath.Join(root, "main"), filepath.Join(root, "wt")
+	for _, args := range [][]string{
+		{"init", "-q", mainDir},
+		{"-C", mainDir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"},
+		{"-C", mainDir, "worktree", "add", "-q", "-b", "wt", worktree},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return mainDir, worktree
+}
+
+// TestChatLogStreamFromWorktree: a session in a worktree writes to the export
+// folder of the repo's main checkout, here a git repo of its own, and the
+// whole life of the log works from there.
+func TestChatLogStreamFromWorktree(t *testing.T) {
+	mainDir, wt := gitRepoWithWorktree(t)
+	dir := filepath.Join(mainDir, "agent-chats")
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+
+	s, err := initChatLogStream(dir, wt, "sess-wt", "uuid-1", "claude", "v1", nil, now)
+	if err != nil || s == nil {
+		t.Fatalf("worktree session: stream %v, err %v", s, err)
+	}
+	defer s.Close()
+	s.HandleEvent(Event{Type: "userMessage", Text: "hello from the worktree", Timestamp: 1000})
+	if data, _ := os.ReadFile(s.MDPath()); !strings.HasPrefix(s.MDPath(), dir) || !strings.Contains(string(data), "hello from the worktree") {
+		t.Fatalf("log %s does not hold the message:\n%s", s.MDPath(), data)
+	}
+
+	// A second session, in the main folder, gets a file of its own.
+	s2, err := initChatLogStream(dir, mainDir, "sess-main", "uuid-2", "claude", "v1", nil, now)
+	if err != nil || s2 == nil {
+		t.Fatalf("main session: stream %v, err %v", s2, err)
+	}
+	defer s2.Close()
+	if s2.MDPath() == s.MDPath() {
+		t.Fatalf("two sessions share %s", s.MDPath())
+	}
+
+	paths, err := s.CloseOut("Worktree log", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", append([]string{"-C", dir, "add", "--"}, paths...)...).CombinedOutput(); err != nil {
+		t.Errorf("close-out paths cannot be added in the log's repo: %v\n%s", err, out)
+	}
+	if err := s2.Optout(); err != nil {
+		t.Errorf("optout: %v", err)
+	}
+}
+
+// TestExportDirFromWorktreeStaysNarrow: a repo's own files can set the export
+// dir, so being in a worktree opens the main checkout and nothing else.
+func TestExportDirFromWorktreeStaysNarrow(t *testing.T) {
+	mainDir, wt := gitRepoWithWorktree(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(mainDir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{
+		outside,
+		filepath.Dir(mainDir),
+		mainDir + "-other",
+		filepath.Join(mainDir, ".git", "hooks"),
+		filepath.Join(mainDir, "link", "chats"),
+		"../main/agent-chats", // relative paths never leave cwd
+	} {
+		if got, err := resolveExportDir(dir, wt); err == nil {
+			t.Errorf("resolveExportDir(%q) = %q, want refused", dir, got)
+		}
+	}
+	// GIT_DIR in the environment must not choose the "main checkout".
+	other, _ := gitRepoWithWorktree(t)
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	if got, err := resolveExportDir(filepath.Join(other, "agent-chats"), wt); err == nil {
+		t.Errorf("GIT_DIR redirected the export to %q", got)
+	}
+	if _, err := resolveExportDir(filepath.Join(mainDir, "agent-chats"), wt); err != nil {
+		t.Errorf("main checkout refused: %v", err)
+	}
+}
+
+// TestChatLogOffReasonIsShown: a refused folder reaches the page and the tools.
+func TestChatLogOffReasonIsShown(t *testing.T) {
+	prev := chatLogOffReason
+	defer func() { chatLogOffReason = prev }()
+	chatLogOffReason = ""
+	if got := chatLogOffError("error: unset"); got != "error: unset" {
+		t.Errorf("no reason: %q", got)
+	}
+	chatLogOffReason = "folder /x is outside"
+	if got := chatLogOffError("error: unset"); !strings.Contains(got, "/x") {
+		t.Errorf("reason missing: %q", got)
+	}
+}
+
+// TestHandleChatlogPathOutsideCwd: a log outside the working directory is
+// reported by absolute path, which opens from wherever the agent is.
+func TestHandleChatlogPathOutsideCwd(t *testing.T) {
+	prev := chatStream
+	defer func() { chatStream = prev }()
+	s, err := newChatLogStream(t.TempDir(), "sess-abs", "", "claude", "v1", nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	chatStream = s
+	if got := chatlogPathJSON(t); got != s.MDPath() {
+		t.Errorf("path = %q, want %q", got, s.MDPath())
 	}
 }
 

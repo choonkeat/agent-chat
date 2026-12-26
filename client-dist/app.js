@@ -3830,7 +3830,7 @@ function typeClearResumeLine() {
     .then(function (d) {
       var path = d && d.path ? d.path : '';
       if (!path) {
-        addAgentMessage('Context cleared, but no chat log is being written (AGENT_CHAT_EXPORT_DIR is unset) — the agent resumes without the earlier conversation.', null, null, Date.now());
+        addAgentMessage('Context cleared, but no chat log is being written — the agent resumes without the earlier conversation.', null, null, Date.now());
       }
       // `elided` is a shortened copy, absent on a server (or for a log) that
       // has none.
@@ -6076,6 +6076,10 @@ function connect() {
         // built-in rules. Once per page load, like the MOTD tip beside it.
         if (data.rulesNotice && !isReconnect) {
           addBubble(data.rulesNotice, 'system');
+        }
+        // A log was asked for and cannot be written.
+        if (data.chatlogNotice && !isReconnect) {
+          addBubble(data.chatlogNotice, 'system');
         }
         hasConnectedBefore = true;
         // History is now streamed as individual events after connect — no replay needed.
