@@ -734,7 +734,7 @@ func registerTools(server *mcp.Server, bus *EventBus) {
 		bus.AckLimbo()
 		if chatStream == nil {
 			return &mcp.CallToolResult{
-				Content: []mcp.Content{&mcp.TextContent{Text: "error: streaming chat-log export is disabled — set AGENT_CHAT_EXPORT_DIR to enable it (export_chat_md still works for manual exports)"}},
+				Content: []mcp.Content{&mcp.TextContent{Text: chatLogOffError("error: streaming chat-log export is disabled — set AGENT_CHAT_EXPORT_DIR to enable it (export_chat_md still works for manual exports)")}},
 				IsError: true,
 			}, nil, nil
 		}
@@ -774,7 +774,7 @@ func registerTools(server *mcp.Server, bus *EventBus) {
 		bus.AckLimbo()
 		if chatStream == nil {
 			return &mcp.CallToolResult{
-				Content: []mcp.Content{&mcp.TextContent{Text: "error: streaming chat-log export is not enabled (AGENT_CHAT_EXPORT_DIR unset) — nothing to close"}},
+				Content: []mcp.Content{&mcp.TextContent{Text: chatLogOffError("error: streaming chat-log export is not enabled (AGENT_CHAT_EXPORT_DIR unset) — nothing to close")}},
 				IsError: true,
 			}, nil, nil
 		}
@@ -795,6 +795,9 @@ func registerTools(server *mcp.Server, bus *EventBus) {
 			}
 		}
 		text := "Streaming chat-log export closed — the .md is frozen (set_chat_title re-opens it with full backfill; the JSONL event log keeps recording). Commit exactly these paths:\n" + strings.Join(paths, "\n")
+		if cwd, err := os.Getwd(); err == nil && !isInside(cwd, chatStream.Dir()) {
+			text += fmt.Sprintf("\n\nThey are outside this working directory: run git from the log folder, `git -C %s add ...`.", chatStream.Dir())
+		}
 		// Commit time is the one moment the user is already looking at the
 		// archive, so it is where a pending layout migration is worth naming —
 		// once, as a suggestion, never as something this tool does on its own.
@@ -815,7 +818,7 @@ func registerTools(server *mcp.Server, bus *EventBus) {
 		bus.AckLimbo()
 		if chatStream == nil {
 			return &mcp.CallToolResult{
-				Content: []mcp.Content{&mcp.TextContent{Text: "error: streaming chat-log export is not enabled (AGENT_CHAT_EXPORT_DIR unset) — nothing to opt out of"}},
+				Content: []mcp.Content{&mcp.TextContent{Text: chatLogOffError("error: streaming chat-log export is not enabled (AGENT_CHAT_EXPORT_DIR unset) — nothing to opt out of")}},
 				IsError: true,
 			}, nil, nil
 		}

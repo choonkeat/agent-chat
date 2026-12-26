@@ -121,7 +121,9 @@ nothing.
 ## Streaming chat-log export
 
 Set `AGENT_CHAT_EXPORT_DIR` (e.g. `agent-chats`, resolved relative to the
-working directory — it cannot escape it) and the markdown archive writes
+working directory — it cannot escape it, except that an absolute path may point
+into the main checkout of the same git repo, so worktree sessions can share one
+archive) and the markdown archive writes
 itself, no `export_chat_md` call needed:
 
 - **Every chat bubble is appended to `{date}-{NN}-untitled.md` the moment it
@@ -245,7 +247,7 @@ The chat UI opens automatically in your browser.
 |----------|-------------|
 | `AGENT_CHAT_PORT` | Fixed port for the HTTP server (default: random) |
 | `AGENT_CHAT_EVENT_LOG` | Path to a JSONL file for event persistence across restarts |
-| `AGENT_CHAT_EXPORT_DIR` | Directory (relative to cwd) for the streaming markdown chat-log export; unset = disabled |
+| `AGENT_CHAT_EXPORT_DIR` | Directory for the streaming markdown chat-log export: relative to cwd, or an absolute path inside cwd or the main checkout of its git repo. Unset = disabled; a refused folder is reported in the chat |
 | `AGENT_CHAT_EXPORT_ASSETS` | What chat-log exports do with attachments: `none` (default — placeholders; text files still copied), `small` (images downscaled to 1280px), `original` (byte-for-byte) |
 | `AGENT_CHAT_CHATLOG_GITIGNORE` | `on` (default) or `off`: whether a newly created chat-log archive inside a git repo gets a `.gitignore` for its three generated files. Same as `-chatlog-gitignore` |
 | `AGENT_CHAT_PROMPTS_FILE` | Path to an editable copy of the text wrapped around each user message ([`prompts/agent-reply.tmpl`](prompts/agent-reply.tmpl)). Missing or blank: filled with the built-in rules. Reread on every message; a broken file falls back to the built-in rules and says so in the chat |

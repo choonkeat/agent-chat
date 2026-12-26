@@ -15,6 +15,10 @@ All notable changes to agent-chat are documented in this file.
 - **"Agent stuck?" now offers Look and Nudge**: Look opens the agent's terminal,
   and Nudge stops its current work so it reads your messages.
 
+### Fixes
+- **Chats in a git worktree save their log** when `AGENT_CHAT_EXPORT_DIR` points
+  into the repo's main folder, and a chat that cannot save its log now says so.
+
 ## [0.27.0] — 2026-12-25
 
 ### Changes

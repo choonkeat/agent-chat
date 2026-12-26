@@ -391,6 +391,7 @@ func main() {
 			chatAgent(), version+" ("+commit+")", history, time.Now())
 		if err != nil {
 			log.Printf("Warning: streaming chat-log export disabled: %v", err)
+			chatLogOffReason = err.Error()
 		} else if stream != nil {
 			chatStream = stream
 			defer chatStream.Close() // SIGTERM/exit: flush + final index regeneration
@@ -675,7 +676,8 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleChatlogPath reports the streaming chat log's current filename, relative
-// to the working directory so the agent can open it verbatim. The browser reads
+// to the working directory (absolute when outside it) so the agent can open it
+// verbatim. The browser reads
 // this at /clear time rather than caching it at connect: set_chat_title renames
 // the file mid-session, and a stale name would send the resumed agent to a file
 // that no longer exists. `path` is "" when AGENT_CHAT_EXPORT_DIR is unset —
@@ -688,7 +690,7 @@ func handleChatlogPath(w http.ResponseWriter, r *http.Request) {
 		path = chatStream.MDPath()
 		elided = chatStream.WriteElided()
 		if cwd, err := os.Getwd(); err == nil {
-			if rel, relErr := filepath.Rel(cwd, path); relErr == nil {
+			if rel, relErr := filepath.Rel(cwd, path); relErr == nil && isInside(cwd, path) {
 				path = rel
 			}
 		}
@@ -783,6 +785,9 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	if s := promptsStatus(); s != "" {
 		connectMsg["rulesNotice"] = s
+	}
+	if chatLogOffReason != "" {
+		connectMsg["chatlogNotice"] = "This chat is not being saved to a log file: " + chatLogOffReason + "."
 	}
 	conn.WriteJSON(connectMsg)
 

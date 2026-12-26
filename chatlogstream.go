@@ -66,27 +66,100 @@ func chatLogSessionID(eventLogPath string) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
+// chatLogOffReason says why the export is off although AGENT_CHAT_EXPORT_DIR
+// asks for it. Set once at boot; "" when it is on, or was never asked for.
+var chatLogOffReason string
+
+// chatLogOffError is what the chat-log tools answer while the export is off.
+func chatLogOffError(unset string) string {
+	if chatLogOffReason != "" {
+		return "error: this chat is not being saved to a log file: " + chatLogOffReason
+	}
+	return unset
+}
+
 // initChatLogStream is the boot-time entry point for the streaming export:
-// exportDir is AGENT_CHAT_EXPORT_DIR verbatim ("" = feature off), resolved
-// relative to cwd with the same cannot-escape-cwd rule as export_chat_md's
-// target_dir — except an escaping path is a misconfiguration warning +
-// feature off, not an error: a bad env var must never take the chat down.
+// exportDir is AGENT_CHAT_EXPORT_DIR verbatim ("" = feature off). An error
+// means feature off, never a crash: a bad env var must not take the chat down.
 func initChatLogStream(exportDir, cwd, sessionID, sessionUUID, agent, version string, history []Event, now time.Time) (*chatLogStream, error) {
 	if exportDir == "" {
 		return nil, nil
 	}
+	dir, err := resolveExportDir(exportDir, cwd)
+	if err != nil {
+		return nil, err
+	}
+	return newChatLogStream(dir, sessionID, sessionUUID, agent, version, history, now)
+}
+
+// resolveExportDir decides where AGENT_CHAT_EXPORT_DIR may point: inside cwd,
+// or, as an absolute path, inside the main checkout of cwd's git repo, so that
+// a session in a worktree can share the main folder's archive. Nothing wider:
+// swe-swe also reads this variable from the repo's own .swe-swe/env, and a
+// cloned repo must not pick any folder on the machine.
+func resolveExportDir(exportDir, cwd string) (string, error) {
 	dir := exportDir
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(cwd, dir)
 	}
 	dir = filepath.Clean(dir)
-	cwdClean := filepath.Clean(cwd)
-	rel, err := filepath.Rel(cwdClean, dir)
-	if err != nil || strings.HasPrefix(rel, "..") || rel == ".." {
-		log.Printf("agent-chat: fatal misconfiguration: AGENT_CHAT_EXPORT_DIR %q resolves outside the working directory %q — streaming chat-log export disabled", exportDir, cwdClean)
-		return nil, nil
+	if isInside(filepath.Clean(cwd), dir) {
+		return dir, nil
 	}
-	return newChatLogStream(dir, sessionID, sessionUUID, agent, version, history, now)
+	if filepath.IsAbs(exportDir) {
+		if root := mainCheckout(cwd); root != "" {
+			real := resolveExisting(dir)
+			if isInside(root, real) && !isInside(filepath.Join(root, ".git"), real) {
+				return dir, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("AGENT_CHAT_EXPORT_DIR is %s, which is outside both this chat's folder (%s) and the main folder of its git repo", exportDir, filepath.Clean(cwd))
+}
+
+// mainCheckout returns the main working folder of the git repo cwd is in, with
+// symlinks resolved, or "" when there is none (no repo, bare repo, submodule).
+func mainCheckout(cwd string) string {
+	cmd := exec.Command("git", "rev-parse", "--git-common-dir")
+	cmd.Dir = cwd
+	// GIT_DIR and friends would name some other repo.
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	common := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(cwd, common)
+	}
+	common, err = filepath.EvalSymlinks(common)
+	if err != nil || filepath.Base(common) != ".git" {
+		return ""
+	}
+	return filepath.Dir(common)
+}
+
+// resolveExisting resolves the symlinks in the part of path that exists; the
+// export folder itself may not have been created yet.
+func resolveExisting(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(resolveExisting(parent), filepath.Base(path))
+}
+
+// isInside reports whether path is root or below it, by name alone.
+func isInside(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // newChatLogStream claims the next daily NN in dir by creating the provisional
