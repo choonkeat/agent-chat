@@ -10,6 +10,50 @@ function getCookie(name) {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+// The domain the settings cookies are kept on; '' means this exact host.
+// Cookies ignore the port, so sessions told apart by port share them anyway.
+// Behind the swe-swe tunnel (or a wildcard domain) a session is a hostname
+// instead, "{port}.{publicHostname}", while the homepage's chat is on
+// publicHostname itself. Dropping the port label gives all of them one domain.
+// Four digits or more, so that the IP address in 127.0.0.1.sslip.io stays whole.
+function settingsCookieDomain(host) {
+  var base = host.replace(/^\d{4,5}\.(?=[^.]+\.)/, '');
+  return /[a-z]/i.test(base) && /[^.]\.[^.]/.test(base) && base.indexOf(':') < 0 ? base : '';
+}
+
+/** Returns false when the browser did not keep it (too big, privacy mode). */
+function writeSettingCookie(name, value) {
+  var rest = '; path=/; max-age=' + 60 * 60 * 24 * 365 + '; SameSite=Lax';
+  var pair = name + '=' + encodeURIComponent(value);
+  var domain = settingsCookieDomain(location.hostname);
+  try {
+    if (domain) {
+      // A cookie of this host alone would hide the shared one.
+      document.cookie = name + '=; path=/; max-age=0';
+      document.cookie = pair + '; domain=' + domain + rest;
+      if (getCookie(name) === value) return true;
+    }
+    document.cookie = pair + rest;
+    return getCookie(name) === value;
+  } catch (e) { return false; }
+}
+
+// Up to 0.30.0 these cookies were always of one host. Share what this host has,
+// unless a shared value exists already: then that one wins.
+(function shareSettingCookies() {
+  if (!settingsCookieDomain(location.hostname)) return;
+  var themeName = (typeof THEME_COOKIE_NAME !== 'undefined') ? THEME_COOKIE_NAME : 'agent-chat-theme';
+  var count = {};
+  document.cookie.split('; ').forEach(function(c) {
+    var name = c.split('=')[0];
+    if (name.indexOf('agent-chat-') === 0 && name !== themeName) count[name] = (count[name] || 0) + 1;
+  });
+  Object.keys(count).forEach(function(name) {
+    if (count[name] > 1) document.cookie = name + '=; path=/; max-age=0';
+    else writeSettingCookie(name, getCookie(name));
+  });
+})();
+
 function applyTheme() {
   var cookieName = (typeof THEME_COOKIE_NAME !== 'undefined') ? THEME_COOKIE_NAME : 'agent-chat-theme';
   var theme = getCookie(cookieName) || 'dark';
@@ -172,8 +216,11 @@ if (messages) {
 }
 
 var btnVoice = document.getElementById('btn-voice');
-var voiceControls = document.getElementById('voice-controls');
-var voiceSelect = document.getElementById('voice-select');
+// Both live in the conversation icon's menu, which is built on each opening.
+var voiceSelect = document.createElement('select');
+voiceSelect.id = 'voice-select';
+var rateSelect = document.createElement('select');
+rateSelect.id = 'rate-select';
 
 var activeWs = null;
 var isUserScrolledUp = false;
@@ -242,11 +289,15 @@ var motdShown = false; // show MOTD tip only once per page load
 
 // --- Voice mode state ---
 var voiceMode = false;
+var voiceStarting = false; // waiting for the mic permission
 var voiceRecognition = null;
 var selectedVoice = null;
+var speechRate = 1;
 var isSpeaking = false;
-var stopSpeech = null;   // silences the running speakText for good, set while it runs
-var aloudMode = false;   // "Speak messages aloud": replies are read out, mic off
+var speakingNow = null;  // the utterance being read: Safari may drop one that nothing refers to, and its end event with it
+var stopSpeech = null;   // silences the running speakText for good and returns its onDone, uncalled; set while it runs
+var aloudMode = false;   // "Speak messages aloud": messages are read out, mic off
+var aloudAllowed = false; // this page was tapped, so the browser lets it speak
 var aloudQueue = [];     // replies that arrived while another was being read
 var aloudMissed = null;  // last reply seen while a reconnect streams history
 var isListening = false;
@@ -2963,7 +3014,7 @@ function getDing() {
 }
 
 function setDing(on) {
-  writeStyleCookie(DING_COOKIE, on ? '1' : '0');
+  writeSettingCookie(DING_COOKIE, on ? '1' : '0');
 }
 
 function dingIfLongRun(elapsedMs) {
@@ -4750,10 +4801,16 @@ function playBeep(freq, duration, onDone) {
   osc.stop(ctx.currentTime + duration);
 }
 
+// Cookies, not localStorage: each session has its own port, so only a cookie
+// follows the user to the next one (see "Message style settings").
+var VOICE_COOKIE = 'agent-chat-voice';
+var RATE_COOKIE = 'agent-chat-speech-rate';
+
 function populateVoices() {
   var voices = speechSynthesis.getVoices();
   voiceSelect.innerHTML = '';
-  var savedName = localStorage.getItem('tts-voice');
+  // localStorage is where the voice was kept up to 0.30.0.
+  var savedName = getCookie(VOICE_COOKIE) || localStorage.getItem('tts-voice');
   var savedIndex = -1;
   for (var i = 0; i < voices.length; i++) {
     var opt = document.createElement('option');
@@ -4782,15 +4839,40 @@ voiceSelect.addEventListener('change', function() {
   var idx = parseInt(voiceSelect.value);
   if (voices[idx]) {
     selectedVoice = voices[idx];
-    localStorage.setItem('tts-voice', selectedVoice.name);
-    // Preview the selected voice so the user can hear it
-    speechSynthesis.cancel();
-    var preview = new SpeechSynthesisUtterance(selectedVoice.name + ', OK');
-    preview.voice = selectedVoice;
-    preview.rate = 1.0;
-    speechSynthesis.speak(preview);
+    writeSettingCookie(VOICE_COOKIE, selectedVoice.name);
+    previewSpeech(selectedVoice.name + ', OK');
   }
 });
+
+var SPEECH_RATES = [0.75, 1, 1.12, 1.25, 1.5, 2];
+SPEECH_RATES.forEach(function(rate) {
+  var opt = document.createElement('option');
+  opt.value = String(rate);
+  opt.textContent = rate + 'x';
+  rateSelect.appendChild(opt);
+});
+function loadSpeechRate() {
+  var saved = parseFloat(getCookie(RATE_COOKIE));
+  if (SPEECH_RATES.indexOf(saved) >= 0) speechRate = saved;
+  rateSelect.value = String(speechRate);
+}
+loadSpeechRate();
+rateSelect.addEventListener('change', function() {
+  speechRate = parseFloat(rateSelect.value);
+  writeSettingCookie(RATE_COOKIE, String(speechRate));
+  previewSpeech('This is the new speed');
+});
+
+/** Let the user hear a new voice or speed. A message being read is its own
+    preview: the change applies from its next sentence. */
+function previewSpeech(words) {
+  if (isSpeaking || typeof speechSynthesis === 'undefined') return;
+  speechSynthesis.cancel();
+  var preview = new SpeechSynthesisUtterance(words);
+  if (selectedVoice) preview.voice = selectedVoice;
+  preview.rate = speechRate;
+  speechSynthesis.speak(preview);
+}
 
 // --- Message style settings ---
 // A per-browser template that wraps every message before the agent sees it.
@@ -4809,7 +4891,6 @@ voiceSelect.addEventListener('change', function() {
 // just a list of instructions — which is what lets several of them combine.
 
 var MSG_STYLE_COOKIE = 'agent-chat-msg-style';
-var MSG_STYLE_MAX_AGE = 60 * 60 * 24 * 365;
 var msgStylePresets = {
   concise: 'Reply as concisely as possible: short sentences, no preamble, no recap. Get straight to the point.',
   nontechnical: 'Explain in plain, non-technical language a non-engineer can follow. Avoid jargon; if a technical term is unavoidable, define it in one short phrase. Don\'t use analogies.',
@@ -4832,7 +4913,7 @@ function getMsgStyle() {
 }
 
 function setMsgStyle(v) {
-  writeStyleCookie(MSG_STYLE_COOKIE, (v || '').trim());
+  writeSettingCookie(MSG_STYLE_COOKIE, (v || '').trim());
 }
 
 // --- Conversation context only ---
@@ -4885,7 +4966,7 @@ function setCtxOnly(on) {
   ctxOnlySession = on ? '1' : '0';
   // Also the seed for the next chat started in this browser — the setting still
   // travels forward, it just stops reaching back into chats already running.
-  writeStyleCookie(CTX_ONLY_COOKIE, on ? '1' : '0');
+  writeSettingCookie(CTX_ONLY_COOKIE, on ? '1' : '0');
   // Best effort: an older server has no such route, and the cookie alone then
   // behaves exactly as it did before this became per-chat.
   try {
@@ -4895,14 +4976,6 @@ function setCtxOnly(on) {
       body: JSON.stringify({ on: on })
     }).catch(function () { /* offline or old server — cookie carries it */ });
   } catch (e) { /* no fetch — same fallback */ }
-}
-
-function writeStyleCookie(name, value) {
-  try {
-    document.cookie = name + '=' + encodeURIComponent(value) +
-      '; path=/; max-age=' + MSG_STYLE_MAX_AGE + '; SameSite=Lax';
-    return getCookie(name) === value;
-  } catch (e) { return false; /* privacy mode */ }
 }
 
 // --- Saved custom styles ---
@@ -4928,7 +5001,7 @@ function getSavedStyles() {
 function putSavedStyles(list) {
   var json = JSON.stringify(list);
   if (encodeURIComponent(json).length > MSG_STYLES_MAX) return false;
-  return writeStyleCookie(MSG_STYLES_COOKIE, json);
+  return writeSettingCookie(MSG_STYLES_COOKIE, json);
 }
 
 /** Save under `name`, replacing any style already using that name. */
@@ -5192,7 +5265,7 @@ function syncWhatsNewDot() {
 }
 
 function markWhatsNewSeen() {
-  if (whatsNewLatest) writeStyleCookie(WHATS_NEW_COOKIE, whatsNewLatest);
+  if (whatsNewLatest) writeSettingCookie(WHATS_NEW_COOKIE, whatsNewLatest);
   syncWhatsNewDot();
 }
 
@@ -5223,7 +5296,7 @@ function closeWhatsNew() {
 }
 
 if (btnWhatsNew) {
-  if (whatsNewLatest && !getCookie(WHATS_NEW_COOKIE)) writeStyleCookie(WHATS_NEW_COOKIE, whatsNewLatest);
+  if (whatsNewLatest && !getCookie(WHATS_NEW_COOKIE)) writeSettingCookie(WHATS_NEW_COOKIE, whatsNewLatest);
   syncWhatsNewDot();
   btnWhatsNew.addEventListener('click', function () {
     if (whatsNewPanel.hidden) openWhatsNew(); else closeWhatsNew();
@@ -5376,6 +5449,13 @@ function speakText(text, onDone) {
     if (onDone) onDone();
     return;
   }
+  // A text cut short by this one must not count as failed and be retried. In
+  // Conversation mode, what was to follow it (mic, quick replies) still does.
+  var owed = stopSpeech && stopSpeech();
+  if (owed && voiceMode) {
+    var own = onDone;
+    onDone = function() { if (own) own(); owed(); };
+  }
   // Cancel any stuck/pending utterances before speaking new one.
   // Safari/WebKit bug: cancel() immediately followed by speak() causes the
   // new utterance to be silently dropped (no onend/onerror fires). We must
@@ -5403,49 +5483,78 @@ function speakText(text, onDone) {
   // cancel() alone is not enough: Safari then fires onend, which would start
   // the next chunk. Finish first, so the late events are ignored.
   stopSpeech = function() {
+    var owed = onDone;
     onDone = null;
     finish('stopped');
     speechSynthesis.cancel();
+    return owed;
   };
 
   var chunks = splitIntoChunks(text);
   console.log('[' + ts() + '] TTS splitting into ' + chunks.length + ' chunks');
 
-  // (A) Idle watchdog: only cancels speech that makes NO progress for the budget.
+  // (A) Idle watchdog: only fails speech that makes NO progress for the budget.
   // It is re-armed on every word boundary, so slow-but-progressing speech is never
   // cut off midway. Voices that don't emit boundary events fall back to the same
   // generous length-based budget the old fixed watchdog used.
-  function armWatchdog(index, chunk) {
-    if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
-    var idleTimeout = Math.max(15000, chunk.length * 100);
-    ttsSafetyTimer = setTimeout(function() {
-      if (!done) {
-        console.warn('[' + ts() + '] TTS idle watchdog on chunk ' + index + ' (no progress for ' + idleTimeout + 'ms) — speak() may have stalled');
-        addSystemBubble('TTS timed out — future replies will have a play button');
-        ttsUnlocked = false;
-        speechSynthesis.cancel();
-        finish('idle-watchdog');
-      }
-    }, idleTimeout);
+  function armWatchdog(chunk, onStall) {
+    if (ttsSafetyTimer) clearTimeout(ttsSafetyTimer);
+    ttsSafetyTimer = setTimeout(onStall, Math.max(15000, chunk.length * 150 / speechRate));
   }
 
-  function speakChunk(index) {
+  function speakChunk(index, isRetry, from) {
     if (done) return;
     if (index >= chunks.length) {
       finish('all-chunks-done');
       return;
     }
-    var chunk = chunks[index];
-    var utterance = new SpeechSynthesisUtterance(chunk);
+    var chunk = chunks[index].slice(from || 0);
+    var settled = false; // this attempt ended or failed: ignore its late events
+    var started = false;
+    var reached = 0; // the last word begun, where the browser reports words
+    var utterance = speakingNow = new SpeechSynthesisUtterance(chunk);
     if (selectedVoice) utterance.voice = selectedVoice;
-    utterance.rate = 1.0;
+    utterance.rate = speechRate;
+
+    // One more try, from the word it reached, or else from this chunk. A second
+    // failure gives up on this text, so that the next message is still read.
+    function fail(reason, stalled) {
+      if (done || settled) return;
+      settled = true;
+      if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
+      console.warn('[' + ts() + '] TTS failed on chunk ' + index + (isRetry ? ' (retry)' : '') + ': ' + reason);
+      speechSynthesis.cancel();
+      if (!isRetry) {
+        // The pause is for Safari, as below.
+        setTimeout(function() { speakChunk(index, true, (from || 0) + reached); }, 300);
+        return;
+      }
+      var note = 'Could not finish reading this message aloud.';
+      if (stalled && voiceMode) {
+        ttsUnlocked = false;
+        note += ' Later replies will have a play button.';
+      }
+      addSystemBubble(note);
+      finish(reason);
+    }
+    function onStall() {
+      // Silent and nothing waiting: it was read, only the end event got lost.
+      // Trying again would read it twice.
+      if (started && !speechSynthesis.speaking && !speechSynthesis.pending) utterance.onend();
+      else fail('no progress', true);
+    }
+
     // (A) Each word boundary proves progress — re-arm the idle watchdog.
-    utterance.onboundary = function() {
-      if (done) return;
-      armWatchdog(index, chunk);
+    utterance.onstart = function() { started = true; };
+    utterance.onboundary = function(e) {
+      if (done || settled) return;
+      started = true;
+      if (e && e.charIndex > reached) reached = e.charIndex;
+      armWatchdog(chunk, onStall);
     };
     utterance.onend = function() {
-      if (done) return;
+      if (done || settled) return;
+      settled = true;
       if (index === 0) {
         var elapsed = Date.now() - ttsStart;
         if (elapsed < 500 && text.length > 20 && /iP(hone|ad|od)/.test(navigator.userAgent)) {
@@ -5455,14 +5564,10 @@ function speakText(text, onDone) {
       if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
       speakChunk(index + 1);
     };
-    utterance.onerror = function(e) {
-      console.error('[' + ts() + '] TTS onerror on chunk ' + index + ':', e.error);
-      addSystemBubble('TTS error: ' + (e.error || 'unknown'));
-      finish('onerror: ' + (e.error || 'unknown'));
-    };
+    utterance.onerror = function(e) { fail('onerror: ' + (e.error || 'unknown'), false); };
     speechSynthesis.speak(utterance);
     console.log('[' + ts() + '] TTS speak() chunk ' + (index + 1) + '/' + chunks.length + ', length=' + chunk.length + ', voice=' + (utterance.voice ? utterance.voice.name : 'default'));
-    armWatchdog(index, chunk);
+    armWatchdog(chunk, onStall);
   }
 
   // Delay speak() after cancel() to work around Safari WebKit bug
@@ -5688,6 +5793,7 @@ function retryMic() {
 }
 
 function startListening() {
+  if (!voiceMode) return; // turned off while a delayed start was waiting
   if (isListening) return; // already listening, avoid "already started" error
   if (isSpeaking) return; // don't start mic during TTS
   // Always recreate recognition instance — reusing a stopped instance can
@@ -5725,6 +5831,7 @@ function stopListening() {
 }
 
 function enableVoiceMode() {
+  voiceStarting = true;
   // Warm up speechSynthesis SYNCHRONOUSLY in the click handler, BEFORE the
   // async getUserMedia call. Some browsers lose user activation after the mic
   // permission dialog, causing speak() inside .then() to be silently blocked.
@@ -5734,6 +5841,7 @@ function enableVoiceMode() {
     var warmup = new SpeechSynthesisUtterance('Ready');
     warmup.volume = 1.0;
     if (selectedVoice) warmup.voice = selectedVoice;
+    warmup.rate = speechRate;
     warmup.onend = function() {
       console.log('[' + ts() + '] TTS warmup completed');
       ttsUnlocked = true;
@@ -5759,10 +5867,10 @@ function enableVoiceMode() {
     // SpeechRecognition manages its own audio capture.
     stream.getTracks().forEach(function(t) { t.stop(); });
     voiceMode = true;
+    voiceStarting = false;
     showVoiceMode('conversation');
     micRetryCount = 0;
     btnVoice.classList.add('active');
-    voiceControls.classList.add('visible');
     // If TTS warmup already succeeded (from the synchronous call above), skip.
     // Otherwise try again inside .then() as a fallback (works when Promise.then
     // preserves user activation, e.g. iOS Safari).
@@ -5771,6 +5879,7 @@ function enableVoiceMode() {
       var fallbackWarmup = new SpeechSynthesisUtterance('Ready');
       fallbackWarmup.volume = 1.0;
       if (selectedVoice) fallbackWarmup.voice = selectedVoice;
+      fallbackWarmup.rate = speechRate;
       fallbackWarmup.onend = function() {
         console.log('[' + ts() + '] TTS fallback warmup completed');
         ttsUnlocked = true;
@@ -5791,6 +5900,8 @@ function enableVoiceMode() {
     setTimeout(startListening, 300);
   }).catch(function(err) {
     console.error('Microphone permission denied:', err);
+    voiceStarting = false;
+    syncAloud();
     addSystemBubble('Mic permission denied: ' + err.message);
   });
 }
@@ -5799,7 +5910,6 @@ function disableVoiceMode() {
   voiceMode = false;
   showVoiceMode('off');
   btnVoice.classList.remove('active', 'speaking');
-  voiceControls.classList.remove('visible');
   if (micRetryTimer) { clearTimeout(micRetryTimer); micRetryTimer = null; }
   if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
   stopListening();
@@ -5807,19 +5917,22 @@ function disableVoiceMode() {
     try { voiceRecognition.abort(); } catch(e) {}
     voiceRecognition = null;
   }
-  speechSynthesis.cancel();
-  isSpeaking = false;
   isListening = false;
   ttsUnlocked = false;
   ttsQueue = [];
+  var owed = stopSpeech && stopSpeech();
+  if (owed) owed(); // the quick replies; the mic stays off, as voiceMode is false
+  else speechSynthesis.cancel();
 }
 
 // --- Voice button: the 2-choice menu, and which mode is on ---
 
 function showVoiceMode(mode) {
   btnVoice.dataset.mode = mode;
-  var label = mode === 'conversation' ? 'Stop conversation mode'
-    : mode === 'aloud' ? 'Stop speaking messages aloud' : 'Voice';
+  var needsTap = mode === 'aloud' && !aloudAllowed;
+  btnVoice.classList.toggle('needs-tap', needsTap);
+  var label = needsTap ? 'Tap anywhere in this chat to hear its messages' : mode === 'conversation' ? 'Conversation mode is on'
+    : mode === 'aloud' ? 'Speaking messages aloud' : 'Voice';
   btnVoice.title = label;
   btnVoice.setAttribute('aria-label', label);
 }
@@ -5835,18 +5948,43 @@ function closeVoiceMenu() {
   btnVoice.setAttribute('aria-expanded', 'false');
 }
 
+function voiceSetting(name, select) {
+  var row = document.createElement('label');
+  row.className = 'voice-setting';
+  row.innerHTML = '<span>' + name + '</span>';
+  row.appendChild(select);
+  return row;
+}
+
 function openVoiceMenu() {
+  // Another session's page may have changed these since this one loaded.
+  if (typeof speechSynthesis !== 'undefined') populateVoices();
+  loadSpeechRate();
   voiceMenu = document.createElement('div');
   voiceMenu.id = 'voice-menu';
   voiceMenu.className = 'bubble-menu';
-  var talk = makeMenuItem('conversation', 'Conversation mode', ICON_CONVERSATION);
-  var aloud = makeMenuItem('aloud', 'Speak messages aloud', ICON_ALOUD);
+  // While a mode is on, its row turns it off.
+  var talk = makeMenuItem('conversation', voiceMode ? 'Stop conversation mode' : 'Conversation mode', ICON_CONVERSATION);
+  var aloud = makeMenuItem('aloud', aloudMode ? 'Stop speaking messages' : 'Speak messages aloud', ICON_ALOUD);
   // Both start speech or the mic, which a browser only allows inside a tap:
   // call them straight from the click, never from a timer.
-  talk.addEventListener('click', function() { closeVoiceMenu(); enableVoiceMode(); });
-  aloud.addEventListener('click', function() { closeVoiceMenu(); enableAloudMode(); });
+  talk.addEventListener('click', function() {
+    closeVoiceMenu();
+    if (voiceMode) { disableVoiceMode(); syncAloud(); return; }
+    // Conversation mode is of this session alone: the others keep speaking.
+    if (aloudMode) { hushAloud(); leaveAloudMode(); }
+    enableVoiceMode();
+  });
+  aloud.addEventListener('click', function() {
+    closeVoiceMenu();
+    if (aloudMode) { disableAloudMode(); return; }
+    if (voiceMode) disableVoiceMode();
+    enableAloudMode();
+  });
   voiceMenu.appendChild(talk);
   voiceMenu.appendChild(aloud);
+  voiceMenu.appendChild(voiceSetting('Voice', voiceSelect));
+  voiceMenu.appendChild(voiceSetting('Speed', rateSelect));
   document.body.appendChild(voiceMenu);
   positionMenuBelow(voiceMenu, btnVoice); // flips above: the button is at the bottom
   btnVoice.setAttribute('aria-expanded', 'true');
@@ -5866,7 +6004,7 @@ window.addEventListener('resize', function() {
 
 btnVoice.addEventListener('click', function() {
   if (voiceMenu) { closeVoiceMenu(); return; }
-  if (aloudMode) { disableAloudMode(); return; }
+  if (aloudMode) { openVoiceMenu(); return; }
   if (isSpeaking && !voiceMode) {
     // One message's own "Speak aloud": just quiet, and the mic stays off.
     if (stopSpeech) stopSpeech();
@@ -5874,27 +6012,77 @@ btnVoice.addEventListener('click', function() {
   }
   if (isSpeaking) {
     // Interrupt TTS — cancel speech, clear queue, go back to listening
-    speechSynthesis.cancel();
-    isSpeaking = false;
-    btnVoice.classList.remove('speaking');
-    if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
     ttsQueue = [];
+    var owed = stopSpeech && stopSpeech();
+    if (owed) owed();
     micRetryCount = 0;
     setTimeout(startListening, 200);
     return;
   }
-  if (voiceMode) {
-    disableVoiceMode();
-  } else if (starterMode || asideMode) {
-    enableVoiceMode(); // no replies to read out here, so only the mic applies
+  if (starterMode || asideMode) {
+    if (voiceMode) disableVoiceMode();
+    else enableVoiceMode(); // no replies to read out here, so only the mic applies
   } else {
     openVoiceMenu();
   }
 });
 
 // --- Speak messages aloud ---
-// The user types; the agent's replies are read out. Stopping the speech is
+// The user types; messages from the agent and from others are read out. Stopping the speech is
 // local to this page: nothing is sent, so the agent's work goes on.
+//
+// On or off is one setting for every session, kept in a cookie. Sessions are
+// different origins, so no event tells one page what another did: each looks at
+// the cookies every second and before it reads. Of the pages open, only the one
+// the user looked at last speaks, also while it is in the background.
+var ALOUD_COOKIE = 'agent-chat-aloud';
+var ALOUD_PAGE_COOKIE = 'agent-chat-aloud-page';
+var aloudPageId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+/** Follow the shared setting. No cookie (privacy mode) leaves this page as it is. */
+function syncAloud() {
+  if (starterMode || voiceMode || voiceStarting || typeof speechSynthesis === 'undefined') return;
+  var want = getCookie(ALOUD_COOKIE);
+  if (want === '1' && !aloudMode) {
+    // Without a touch screen any earlier click or key will do. iOS wants
+    // speech started inside a tap, see allowAloud.
+    if (navigator.maxTouchPoints === 0 && navigator.userActivation && navigator.userActivation.hasBeenActive) aloudAllowed = true;
+    aloudMode = true;
+    aloudQueue = [];
+    aloudMissed = null;
+    showVoiceMode('aloud');
+  } else if (want === '0' && aloudMode) {
+    leaveAloudMode();
+  }
+}
+
+function isAloudPage() {
+  var page = getCookie(ALOUD_PAGE_COOKIE);
+  return !page || page === aloudPageId;
+}
+
+/** The user is looking at this page: it is the one to speak from now on. */
+function lookedAt() {
+  if (starterMode) return;
+  if (getCookie(ALOUD_PAGE_COOKIE) !== aloudPageId) writeSettingCookie(ALOUD_PAGE_COOKIE, aloudPageId);
+  syncAloud();
+}
+
+function mayReadAloud() {
+  syncAloud();
+  return aloudMode && aloudAllowed && isAloudPage();
+}
+
+/** Speak nothing, inside a tap: lets a page that found the mode on speak later. */
+function allowAloud() {
+  if (!aloudMode || aloudAllowed) return;
+  aloudAllowed = true;
+  showVoiceMode('aloud');
+  if (isSpeaking || speechSynthesis.speaking || speechSynthesis.pending) return;
+  var silence = new SpeechSynthesisUtterance(' ');
+  silence.volume = 0;
+  speechSynthesis.speak(silence);
+}
 
 function enableAloudMode() {
   if (typeof speechSynthesis === 'undefined') {
@@ -5902,33 +6090,43 @@ function enableAloudMode() {
     return;
   }
   if (stopSpeech) stopSpeech();
+  writeSettingCookie(ALOUD_COOKIE, '1');
+  lookedAt();
   aloudMode = true;
+  aloudAllowed = true;
   aloudQueue = [];
   aloudMissed = null;
   showVoiceMode('aloud');
-  voiceControls.classList.add('visible');
   // Speaking inside the tap is what lets iOS speak later replies without one.
   // It also tells the user that sound works.
   var started = false;
   var hello = new SpeechSynthesisUtterance('Speaking messages aloud');
   if (selectedVoice) hello.voice = selectedVoice;
+  hello.rate = speechRate;
   hello.onstart = hello.onend = function() { started = true; ttsUnlocked = true; };
   if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   speechSynthesis.speak(hello);
   setTimeout(function() {
     if (aloudMode && !started) {
-      addSystemBubble('This browser is not speaking. Tap the speaker icon to turn it off, then try again.');
+      addSystemBubble('This browser is not speaking. Tap the speaker icon, stop it, then try again.');
     }
   }, 3000);
 }
 
 function disableAloudMode() {
-  aloudMode = false;
+  writeSettingCookie(ALOUD_COOKIE, '0');
   hushAloud();
+  leaveAloudMode();
+}
+
+// No cancel() here: another session's page may be the one speaking.
+function leaveAloudMode() {
+  aloudMode = false;
+  aloudQueue = [];
+  if (stopSpeech) stopSpeech();
   aloudMissed = null;
   ttsUnlocked = false;
   showVoiceMode('off');
-  voiceControls.classList.remove('visible');
 }
 
 // Quiet now. The mode stays on, so the next reply is read.
@@ -5947,12 +6145,86 @@ function hushOnUse(e) {
 chatEl.addEventListener('click', hushOnUse, true);
 chatInput.addEventListener('input', hushOnUse);
 chatInput.addEventListener('keydown', hushOnUse);
+chatEl.addEventListener('click', allowAloud, true);
+chatInput.addEventListener('keydown', allowAloud);
 
-// A reply is a message that hands the turn back. Progress updates are not read.
+window.addEventListener('focus', lookedAt);
+document.addEventListener('pointerdown', lookedAt, true);
+document.addEventListener('keydown', lookedAt, true);
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') lookedAt();
+});
+setInterval(function() {
+  syncAloud();
+  if (aloudMode && isSpeaking && !isAloudPage()) {
+    aloudQueue = [];
+    if (stopSpeech) stopSpeech();
+  }
+  if (isSpeaking) screenUsedAt = Date.now();
+  syncScreenLock();
+}, 1000);
+
+// --- Keep the screen on ---
+// A phone that turns its screen off suspends the page, and the speech with it.
+// So while a voice mode is on, ask it not to. Phones and tablets only: a
+// desktop goes on speaking, and its display may sleep as always. Inside swe-swe
+// the iframe needs allow="screen-wake-lock"; without it the request is refused
+// and all is as before.
+var SCREEN_ON_FOR = 30 * 60 * 1000; // since the last message, tap or speech, for the battery
+var screenUsedAt = Date.now();
+var screenLock = null;
+var screenLockAsked = false; // waiting for the answer, or refused: not asked again until a tap
+
+function syncScreenLock() {
+  var want = !!navigator.wakeLock && matchMedia('(pointer: coarse)').matches
+    && (voiceMode || (aloudMode && aloudAllowed))
+    && document.visibilityState === 'visible' && Date.now() - screenUsedAt < SCREEN_ON_FOR;
+  if (!want) {
+    if (screenLock) screenLock.release();
+    screenLock = null;
+    return;
+  }
+  if (screenLock || screenLockAsked) return;
+  screenLockAsked = true;
+  navigator.wakeLock.request('screen').then(function(lock) {
+    screenLockAsked = false;
+    screenLock = lock;
+    // The browser takes it back by itself, e.g. when the page is hidden.
+    lock.addEventListener('release', function() { if (screenLock === lock) screenLock = null; });
+    syncScreenLock(); // the mode may be off by now
+  }).catch(function(e) { console.log('[' + ts() + '] Screen stays on: refused, ' + e.message); });
+}
+
+function screenUsed() {
+  screenUsedAt = Date.now();
+  if (!screenLock) screenLockAsked = false;
+}
+chatEl.addEventListener('click', screenUsed, true);
+document.addEventListener('keydown', screenUsed, true);
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') screenUsed();
+  syncScreenLock();
+});
+
+// Everything the agent says is read, replies and progress updates alike, in
+// order. Notices from the server itself carry no tool name and stay silent.
+var SPOKEN_TOOLS = { send_message: 1, send_verbal_reply: 1, send_progress: 1, send_verbal_progress: 1 };
 function hearReply(data) {
-  if (!aloudMode) return;
-  if (!(data.quick_replies && data.quick_replies.length > 0) && !isForkableTool(data.agent_tool_name)) return;
-  var reply = { text: data.text || '', filePaths: data.file_paths };
+  screenUsedAt = Date.now();
+  if (!mayReadAloud()) return;
+  if (!(data.quick_replies && data.quick_replies.length > 0) && !SPOKEN_TOOLS[data.agent_tool_name]) return;
+  hear({ text: data.text || '', filePaths: data.file_paths });
+}
+
+/** Somebody else's message in this chat, read with their name first. */
+function hearOthers(bubble, text, filePaths) {
+  screenUsedAt = Date.now();
+  if (!bubble || !mayReadAloud()) return;
+  var who = speakerOf(bubble);
+  if (who.side === 'mate') hear({ text: text, filePaths: filePaths, from: who.name || 'Someone' });
+}
+
+function hear(reply) {
   // A reconnect streams what was missed (a locked iPad): read only the last.
   if (historyStreaming) { aloudMissed = reply; return; }
   if (isSpeaking) aloudQueue.push(reply);
@@ -5961,13 +6233,14 @@ function hearReply(data) {
 
 function speakReply(reply) {
   var words = spokenText(reply.text, reply.filePaths);
-  if (reply.text && !words) words = 'The reply has only code, tables or links.';
+  if (reply.text && !words) words = 'The message has only code, tables or links.';
+  if (words && reply.from) words = reply.from + ' says: ' + words;
   if (words) speakText(words, readNextAloud);
   else readNextAloud();
 }
 
 function readNextAloud() {
-  if (aloudMode && aloudQueue.length > 0) speakReply(aloudQueue.shift());
+  if (aloudQueue.length > 0 && mayReadAloud()) speakReply(aloudQueue.shift());
 }
 
 var UNSPOKEN_TAGS = { PRE: 1, TABLE: 1, SVG: 1, IMG: 1, VIDEO: 1, AUDIO: 1, BUTTON: 1, STYLE: 1, SCRIPT: 1 };
@@ -6329,7 +6602,7 @@ function connect() {
           }
         }
         connectQuickReplies = null;
-        if (aloudMode && aloudMissed) hearReply({ text: aloudMissed.text, file_paths: aloudMissed.filePaths, agent_tool_name: 'send_message' });
+        if (aloudMode && aloudMissed) hear(aloudMissed);
         aloudMissed = null;
         break;
 
@@ -6392,7 +6665,9 @@ function connect() {
           // draw. Pass the id otherwise, so addBubble marks the bubble pending
           // until userMessagesConsumed clears it.
           if (!adoptUnsentBubble(displayText, data)) {
-            signBubble(addBubble(displayText, 'user', data.files, isVoiceMsg ? 'voice' : null, data.ts, data.id, undefined, undefined, data.file_paths), data);
+            var drawn = addBubble(displayText, 'user', data.files, isVoiceMsg ? 'voice' : null, data.ts, data.id, undefined, undefined, data.file_paths);
+            signBubble(drawn, data);
+            hearOthers(drawn, displayText, data.file_paths);
           }
         }
         // Unlock the box now that our message is confirmed. Never empty it:
@@ -7373,6 +7648,9 @@ var STARTER_HOST_TRIGGERS = ['/', '@'];
 var starterCompleteId = 0;
 var starterSending = false;
 var starterNote = null;
+
+// A new page: follow the shared Speak messages aloud. Here, as it needs starterMode.
+if (document.visibilityState === 'visible') lookedAt(); else syncAloud();
 
 function postStarter(msg) {
   window.parent.postMessage(msg, new URL(parentBaseUrl).origin);

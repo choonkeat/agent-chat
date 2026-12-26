@@ -1308,6 +1308,8 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   background: rgba(59, 130, 246, 0.1);
   box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.3);
 }
+/* On, but the browser stays silent until this page is tapped. */
+#btn-voice.needs-tap .ic-speaker { opacity: 0.45; }
 
 #btn-voice.speaking {
   color: #3b82f6;
@@ -1320,19 +1322,32 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   50% { box-shadow: 0 0 0 6px rgba(59, 130, 246, 0.1); }
 }
 
-/* --- Voice controls dropdown --- */
+/* --- Voice and speed, in the conversation icon's menu --- */
 
-#voice-controls {
-  display: none;
-  margin-right: auto;
+#voice-menu {
+  max-width: calc(100vw - 16px);
 }
 
-#voice-controls.visible {
+.voice-setting {
   display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-top: 1px solid var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 0.9rem;
 }
 
-#voice-select {
-  font-size: 0.75rem;
+.voice-setting span {
+  width: 3.2em;
+}
+
+/* 16px: iOS zooms the page in on a smaller field. */
+.voice-setting select {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
   font-family: inherit;
   padding: 0.25rem 0.4rem;
   border: 1px solid var(--border-primary);
@@ -1340,10 +1355,10 @@ body.chip-append #quick-replies .chip:not(:disabled)::after,
   background: var(--bg-secondary);
   color: var(--text-secondary);
   outline: none;
-  max-width: 250px;
+  max-width: 180px;
 }
 
-#voice-select:focus {
+.voice-setting select:focus {
   border-color: var(--border-secondary);
 }
 

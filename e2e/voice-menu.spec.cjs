@@ -43,17 +43,22 @@ function fakes() {
   let current = null;
   const synth = {
     speaking: false, pending: false, onvoiceschanged: null,
-    getVoices: () => [{ name: 'Test', lang: 'en-US' }],
+    getVoices: () => [{ name: 'Test', lang: 'en-US' }, { name: 'Other', lang: 'en-GB' }],
     resume() {},
     speak(u) {
       current = u; synth.speaking = true;
-      w.said.push({ text: u.text, inTap: !!(w.event && w.event.isTrusted && w.event.type === 'click') });
+      w.said.push({ text: u.text, rate: u.rate, inTap: !!(w.event && w.event.isTrusted && w.event.type === 'click') });
       setTimeout(() => u.onstart && u.onstart({}), 0);
     },
     // As Safari does it: a cancelled utterance reports a normal end.
     cancel() { const u = current; current = null; synth.speaking = false; if (u) setTimeout(() => u.onend && u.onend({}), 0); },
   };
   w.endSpeech = () => synth.cancel();
+  w.failSpeech = () => { const u = current; current = null; synth.speaking = false; u.onerror({ error: 'synthesis-failed' }); };
+  // As Chrome does it: a cancelled utterance reports an error.
+  w.cancelLikeChrome = () => {
+    synth.cancel = () => { const u = current; current = null; synth.speaking = false; if (u) setTimeout(() => u.onerror && u.onerror({ error: 'interrupted' }), 0); };
+  };
   Object.defineProperty(w, 'speechSynthesis', { value: synth });
   w.SpeechSynthesisUtterance = function (text) { this.text = text; };
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -128,7 +133,7 @@ test('the icon opens a menu of two, and closes it', async ({}, info) => {
   expect(await page.evaluate(() => window.mics)).toBe(0);
 });
 
-test('Conversation mode is voice mode, and a tap stops it', async ({}, info) => {
+test('Conversation mode is voice mode, and its row stops it', async ({}, info) => {
   await page.locator('#btn-voice').click();
   await page.getByRole('button', { name: 'Conversation mode' }).click();
   await expect(page.locator('#btn-voice .ic-mic')).toBeVisible();
@@ -142,9 +147,14 @@ test('Conversation mode is voice mode, and a tap stops it', async ({}, info) => 
   await page.waitForTimeout(300);
   expect((await said()).filter((t) => t !== 'Ready')).toEqual(['Out loud Let me know.']);
 
-  await page.locator('#btn-voice').click(); // quiet, still on
+  await page.evaluate(() => document.getElementById('btn-voice').click()); // quiet, still on
   expect(await mode()).toBe('conversation');
-  await page.locator('#btn-voice').click();
+  // Stopped at once, before the mic's delayed restart: it must stay off.
+  await page.evaluate(() => {
+    document.getElementById('btn-voice').click();
+    document.querySelector('#voice-menu [data-action="conversation"]').click();
+  });
+  await page.waitForTimeout(400);
   expect(await mode()).toBe('off');
   await expect(page.locator('#btn-voice')).not.toHaveClass(/active/);
 });
@@ -153,9 +163,9 @@ test('Speak messages aloud reads replies with the mic off', async ({}, info) => 
   await speakAloud();
   await expect(page.locator('#btn-voice .ic-speaker')).toBeVisible();
   // iOS only lets a page speak later if it first spoke inside a tap.
-  expect(await page.evaluate(() => window.hello)).toEqual([{ text: 'Speaking messages aloud', inTap: true }]);
+  expect(await page.evaluate(() => window.hello)).toMatchObject([{ text: 'Speaking messages aloud', inTap: true }]);
 
-  await receive({ type: 'agentMessage', text: 'Still working', ts: Date.now() });
+  await receive({ type: 'agentMessage', text: 'A notice from the server', ts: Date.now() });
   await reply('First reply');
   await reply('Second reply');
   await page.waitForTimeout(300);
@@ -167,11 +177,211 @@ test('Speak messages aloud reads replies with the mic off', async ({}, info) => 
   expect(await said()).toEqual(['First reply.', 'Second reply.']);
 
   await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Stop speaking messages' }).click();
   await reply('Not read');
   await page.waitForTimeout(300);
   expect(await mode()).toBe('off');
   expect((await said()).length).toBe(2);
   expect(await page.evaluate(() => window.mics)).toBe(0);
+});
+
+test('messages from others are read with their name, your own are not', async () => {
+  // Who "you" are comes from the profile, as swe-swe hands it over.
+  await page.evaluate(() => localStorage.setItem('agent-chat-profile', JSON.stringify({ id: 'b1', name: 'Ben' })));
+  await page.reload();
+  await expect(page.locator('#chat-input')).toBeEnabled();
+  await page.waitForTimeout(500);
+  await speakAloud();
+  const user = (id, text, extra) => receive({ type: 'userMessage', id, text, ts: Date.now(), ...extra });
+  await user('u1', 'The build is ready', { from: 'Ann', from_id: 'a1' });
+  await user('u2', 'Tests pass', { sender: 'session', session_name: 'Fix login', from_session: 'x/y' });
+  await user('u3', 'My own words', { from: 'Ben', from_id: 'b1' });
+  await reply('Noted');
+  const all = ['Ann says: The build is ready.', 'Fix login says: Tests pass.', 'Noted.'];
+  for (let i = 1; i <= all.length; i++) {
+    await page.waitForTimeout(300);
+    expect(await said()).toEqual(all.slice(0, i));
+    await page.evaluate(() => window.endSpeech());
+  }
+});
+
+test('voice and speed are in the menu, also while speaking, and every session remembers them', async ({}, info) => {
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#voice-menu #voice-select')).toBeVisible();
+  await expect(page.locator('#rate-select')).toHaveValue('1');
+  await expect(page.locator('#rate-select option')).toHaveText(['0.75x', '1x', '1.12x', '1.25x', '1.5x', '2x']);
+  await page.locator('#rate-select').selectOption('1.5');
+  await expect(page.locator('#voice-menu')).toBeVisible();
+  expect(await page.evaluate(() => window.said.pop())).toMatchObject({ text: 'This is the new speed', rate: 1.5 });
+  await page.locator('#btn-voice').click();
+
+  await speakAloud();
+  expect(await page.evaluate(() => window.hello[0])).toMatchObject({ text: 'Speaking messages aloud', rate: 1.5 });
+  await reply('A reply to hear');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.said[0].rate)).toBe(1.5);
+  // Opening the menu and changing the speed leave the speech running.
+  await page.locator('#btn-voice').click();
+  await page.locator('#rate-select').selectOption('2');
+  await expect(page.locator('#btn-voice')).toHaveClass(/speaking/);
+  expect(await said()).toEqual(['A reply to hear.']);
+  expect(await mode()).toBe('aloud');
+  await shot(info, 'menu-while-speaking');
+  await page.evaluate(() => window.endSpeech());
+  await reply('Faster');
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.said.pop().rate)).toBe(2);
+
+  await page.locator('#voice-select').selectOption({ label: 'Other (en-GB)' });
+
+  // Another session is another port, which shares cookies but not localStorage.
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#rate-select')).toHaveValue('2');
+  await expect(page.locator('#voice-select option:checked')).toHaveText('Other (en-GB)');
+});
+
+test('behind the tunnel, where each session has its own hostname, settings are shared', async () => {
+  const at = (port) => server.url.replace('localhost', `${port}.box.localhost`);
+  // A choice an older version saved for one hostname only.
+  await gotoRetry(page, at(4001));
+  await page.evaluate(() => { document.cookie = 'agent-chat-speech-rate=0.75; path=/; max-age=9999'; });
+
+  await gotoRetry(page, at(4002));
+  await page.locator('#btn-voice').click();
+  await page.locator('#rate-select').selectOption('1.12');
+  await page.locator('#voice-select').selectOption({ label: 'Other (en-GB)' });
+
+  for (const port of [4003, 4001]) {
+    await gotoRetry(page, at(port));
+    await page.locator('#btn-voice').click();
+    await expect(page.locator('#rate-select')).toHaveValue('1.12');
+    await expect(page.locator('#voice-select option:checked')).toHaveText('Other (en-GB)');
+  }
+
+  // Changing it on the hostname that had its own reaches the others.
+  await page.locator('#rate-select').selectOption('1.5');
+  await gotoRetry(page, at(4002));
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#rate-select')).toHaveValue('1.5');
+
+  // The homepage's chat has no port in its hostname. It shares both ways.
+  await gotoRetry(page, server.url.replace('localhost', 'box.localhost'));
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#rate-select')).toHaveValue('1.5');
+  await page.locator('#rate-select').selectOption('2');
+  await gotoRetry(page, at(4003));
+  await page.locator('#btn-voice').click();
+  await expect(page.locator('#rate-select')).toHaveValue('2');
+});
+
+test('every way swe-swe is reached maps to one place for the settings', async () => {
+  const domains = {
+    'localhost': '', '127.0.0.1': '', '192.168.1.5': '', '[::1]': '', 'mybox': '', '24003.localhost': '24003.localhost',
+    'mybox.tail-scale.ts.net': 'mybox.tail-scale.ts.net',
+    'box.tunnel.example.com': 'box.tunnel.example.com', '24003.box.tunnel.example.com': 'box.tunnel.example.com',
+    'example.com': 'example.com', '1977.example.com': 'example.com',
+    '127.0.0.1.sslip.io': '127.0.0.1.sslip.io', '24003.127.0.0.1.sslip.io': '127.0.0.1.sslip.io',
+  };
+  const got = await page.evaluate((hosts) => hosts.map((h) => [h, window.settingsCookieDomain(h)]), Object.keys(domains));
+  expect(Object.fromEntries(got)).toEqual(domains);
+});
+
+test('speaking is one setting for every session, and the one looked at last speaks', async ({}, info) => {
+  const at = (port) => server.url.replace('localhost', `${port}.box.localhost`);
+  const on = (p) => ({
+    mode: () => p.locator('#btn-voice').getAttribute('data-mode'),
+    said: () => p.evaluate(() => window.said.map((s) => s.text).filter((t) => t.trim())),
+    reply: (text) => p.evaluate((e) => window.activeWs.onmessage({ data: JSON.stringify(e) }),
+      { type: 'agentMessage', text, ts: Date.now(), quick_replies: ['OK'] }),
+    look: () => p.locator('#messages').click({ position: { x: 5, y: 5 } }),
+  });
+  await gotoRetry(page, at(4001));
+  await expect(page.locator('#chat-input')).toBeEnabled();
+  await page.waitForTimeout(500);
+  await speakAloud();
+  const a = on(page);
+
+  // A new session has it on, says nothing by itself, and is silent until a tap.
+  const second = await context.newPage();
+  await gotoRetry(second, at(4002));
+  await expect(second.locator('#chat-input')).toBeEnabled();
+  await second.waitForTimeout(500);
+  const b = on(second);
+  expect(await b.mode()).toBe('aloud');
+  await expect(second.locator('#btn-voice')).toHaveClass(/needs-tap/);
+  await second.screenshot({ path: info.outputPath('needs-tap.png') });
+  await b.reply('Before the tap');
+  await second.waitForTimeout(300);
+  expect(await second.evaluate(() => window.said)).toEqual([]);
+  await b.look();
+  await expect(second.locator('#btn-voice')).not.toHaveClass(/needs-tap/);
+  // The browser is asked inside the tap, with nothing to hear.
+  expect(await second.evaluate(() => window.said)).toMatchObject([{ text: ' ', inTap: true }]);
+  await second.evaluate(() => window.endSpeech());
+
+  // Both get a message: only the one looked at last speaks.
+  await a.reply('From the first');
+  await b.reply('From the second');
+  await second.waitForTimeout(300);
+  expect(await a.said()).toEqual([]);
+  expect(await b.said()).toEqual(['From the second.']);
+
+  // Going back to the first quiets the second, mid-message.
+  await a.look();
+  await expect(second.locator('#btn-voice')).not.toHaveClass(/speaking/, { timeout: 5000 });
+  await a.reply('First again');
+  await b.reply('Not heard');
+  await page.waitForTimeout(300);
+  expect(await a.said()).toEqual(['First again.']);
+  expect(await b.said()).toEqual(['From the second.']);
+
+  // Off in the second is off in the first, which stops where it is.
+  await second.locator('#btn-voice').click();
+  await second.getByRole('button', { name: 'Stop speaking messages' }).click();
+  await expect(page.locator('#btn-voice')).toHaveAttribute('data-mode', 'off', { timeout: 5000 });
+  await expect(page.locator('#btn-voice')).not.toHaveClass(/speaking/);
+  await a.look();
+  await a.reply('Off now');
+  await page.waitForTimeout(300);
+  expect(await a.mode()).toBe('off');
+  expect(await a.said()).toEqual(['First again.']);
+  await gotoRetry(second, at(4003));
+  await second.waitForTimeout(500);
+  expect(await b.mode()).toBe('off');
+});
+
+test('Conversation mode is of one session, and leaves speaking on for the others', async () => {
+  await speakAloud();
+  await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Conversation mode' }).click();
+  await expect(page.locator('#btn-voice')).toHaveAttribute('data-mode', 'conversation');
+  await page.waitForTimeout(1300); // past the next look at the cookies
+  expect(await mode()).toBe('conversation');
+
+  const second = await context.newPage();
+  await gotoRetry(second, server.url);
+  await expect(second.locator('#btn-voice')).toHaveAttribute('data-mode', 'aloud');
+  expect(await second.evaluate(() => window.mics)).toBe(0);
+
+  // Done talking: this session follows the shared setting again.
+  await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Stop conversation mode' }).click();
+  expect(await mode()).toBe('aloud');
+});
+
+test('progress updates are read too, in order with the reply', async () => {
+  await speakAloud();
+  await receive({ type: 'agentMessage', text: 'Reading the code', ts: Date.now(), agent_tool_name: 'send_progress' });
+  await receive({ type: 'verbalReply', text: 'Running the tests', ts: Date.now(), agent_tool_name: 'send_verbal_progress' });
+  await reply('All done');
+  const all = ['Reading the code.', 'Running the tests.', 'All done.'];
+  for (let i = 1; i <= all.length; i++) {
+    await page.waitForTimeout(300);
+    expect(await said()).toEqual(all.slice(0, i));
+    await page.evaluate(() => window.endSpeech());
+  }
 });
 
 for (const [how, act] of /** @type {[string, () => Promise<void>][]} */ ([
@@ -197,6 +407,137 @@ for (const [how, act] of /** @type {[string, () => Promise<void>][]} */ ([
     expect((await said()).pop()).toBe('The next one.');
   });
 }
+
+const NOTE = 'Could not finish reading this message aloud';
+
+test('a failed part is read once more, then the rest', async () => {
+  await speakAloud();
+  await reply('A sentence of the long reply, to fill more than one part. '.repeat(6));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.endSpeech());
+  await page.waitForTimeout(100);
+  expect((await said()).length).toBe(2);
+  await page.evaluate(() => window.failSpeech());
+  await page.waitForTimeout(500);
+  const words = await said();
+  expect(words.length).toBe(3);
+  expect(words[2]).toBe(words[1]);
+  await expect(page.locator('#messages')).not.toContainText(NOTE);
+  await expect(page.locator('#btn-voice')).toHaveClass(/speaking/);
+});
+
+test('a part that fails twice is given up with one note, and the next message is read', async () => {
+  await speakAloud();
+  await reply('Broken');
+  await reply('Waiting behind it');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.failSpeech());
+  await page.waitForTimeout(500);
+  await page.evaluate(() => window.failSpeech());
+  await page.waitForTimeout(500);
+  expect(await said()).toEqual(['Broken.', 'Broken.', 'Waiting behind it.']);
+  await expect(page.getByText(NOTE)).toHaveCount(1);
+});
+
+test('speech that freezes is tried again', async () => {
+  await speakAloud();
+  await reply('Frozen');
+  await page.waitForTimeout(14000);
+  expect(await said()).toEqual(['Frozen.']);
+  await page.waitForTimeout(2500);
+  expect(await said()).toEqual(['Frozen.', 'Frozen.']);
+});
+
+test('a lost end event is not a freeze: nothing is read twice', async () => {
+  await speakAloud();
+  await reply('Read once');
+  await reply('Then this');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.speechSynthesis.speaking = false; }); // silent, and no event
+  await page.waitForTimeout(15500);
+  expect(await said()).toEqual(['Read once.', 'Then this.']);
+  await expect(page.locator('#messages')).not.toContainText(NOTE);
+});
+
+test('where the browser reports words, the second try goes on from the last one', async () => {
+  await speakAloud();
+  await reply('One two three four');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.speakingNow.onboundary({ charIndex: 4 }); window.speakingNow.onboundary({ charIndex: 8 }); window.failSpeech(); });
+  await page.waitForTimeout(500);
+  expect(await said()).toEqual(['One two three four.', 'three four.']);
+});
+
+for (const touch of [true, false]) {
+  test(`speaking keeps the screen on: ${touch ? 'phones and tablets' : 'not on a desktop'}`, async () => {
+    await page.evaluate((coarse) => {
+      const w = /** @type {any} */ (window);
+      w.locks = []; w.refuse = false;
+      Object.defineProperty(navigator, 'wakeLock', { value: { request: () => {
+        w.asked = (w.asked || 0) + 1;
+        if (w.refuse) return Promise.reject(new Error('NotAllowedError'));
+        const lock = new EventTarget();
+        /** @type {any} */ (lock).release = () => { w.locks = w.locks.filter((l) => l !== lock); lock.dispatchEvent(new Event('release')); return Promise.resolve(); };
+        w.locks.push(lock);
+        return Promise.resolve(lock);
+      } } });
+      const mm = w.matchMedia.bind(w);
+      w.matchMedia = (q) => (q === '(pointer: coarse)' ? { matches: coarse } : mm(q));
+    }, touch);
+    const held = () => page.evaluate(() => window.locks.length);
+    await page.waitForTimeout(1200);
+    expect(await held()).toBe(0);
+    await speakAloud();
+    await page.waitForTimeout(1200);
+    expect(await held()).toBe(touch ? 1 : 0);
+    if (!touch) { expect(await page.evaluate(() => window.asked)).toBeUndefined(); return; }
+
+    // Half an hour without anything lets the screen sleep; a message holds it.
+    await page.evaluate(() => { window.screenUsedAt -= 31 * 60 * 1000; });
+    await expect.poll(held).toBe(0);
+    await reply('Back again');
+    await expect.poll(held).toBe(1);
+
+    await page.locator('#btn-voice').click();
+    await page.getByRole('button', { name: 'Stop speaking messages' }).click();
+    await expect.poll(held).toBe(0);
+
+    // Refused (an older swe-swe, low battery): asked once, not every second.
+    await page.evaluate(() => { window.refuse = true; window.asked = 0; });
+    await speakAloud();
+    await page.waitForTimeout(2500);
+    expect(await page.evaluate(() => window.asked)).toBe(1);
+    expect(await mode()).toBe('aloud');
+  });
+}
+
+test('stopping the speech is not a failure', async () => {
+  await page.evaluate(() => window.cancelLikeChrome());
+  await speakAloud();
+  await reply('Stopped by a tap');
+  await page.waitForTimeout(300);
+  await page.locator('#messages .bubble.agent').last().click();
+  await page.waitForTimeout(600);
+  expect(await said()).toEqual(['Stopped by a tap.']);
+  await expect(page.locator('#messages')).not.toContainText(NOTE);
+});
+
+test('stopping Conversation mode while it speaks is not a failure, and keeps the quick replies', async () => {
+  await page.evaluate(() => window.cancelLikeChrome());
+  await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Conversation mode' }).click();
+  await page.waitForTimeout(500);
+  await page.evaluate(() => { window.ttsUnlocked = true; window.said = []; });
+  await receive({ type: 'verbalReply', text: 'Which one', ts: Date.now(), quick_replies: ['This one'] });
+  await page.waitForTimeout(300);
+  expect((await said()).length).toBe(1);
+  await page.evaluate(() => window.disableVoiceMode());
+  await page.waitForTimeout(600);
+  expect((await said()).length).toBe(1);
+  expect(await mode()).toBe('off');
+  await expect(page.locator('#messages')).not.toContainText(NOTE);
+  await expect(page.locator('#quick-replies .chip').first()).toHaveText('This one');
+});
 
 test('after a reconnect only the last missed reply is read', async () => {
   await speakAloud();
