@@ -249,7 +249,7 @@ var voiceRecognition = null;
 var selectedVoice = null;
 var speechRate = 1;
 var isSpeaking = false;
-var stopSpeech = null;   // silences the running speakText for good, set while it runs
+var stopSpeech = null;   // silences the running speakText for good and returns its onDone, uncalled; set while it runs
 var aloudMode = false;   // "Speak messages aloud": messages are read out, mic off
 var aloudQueue = [];     // replies that arrived while another was being read
 var aloudMissed = null;  // last reply seen while a reconnect streams history
@@ -4797,7 +4797,7 @@ voiceSelect.addEventListener('change', function() {
   }
 });
 
-var SPEECH_RATES = [0.75, 1, 1.25, 1.5, 2];
+var SPEECH_RATES = [0.75, 1, 1.12, 1.25, 1.5, 2];
 SPEECH_RATES.forEach(function(rate) {
   var opt = document.createElement('option');
   opt.value = String(rate);
@@ -5411,6 +5411,13 @@ function speakText(text, onDone) {
     if (onDone) onDone();
     return;
   }
+  // A text cut short by this one must not count as failed and be retried. In
+  // Conversation mode, what was to follow it (mic, quick replies) still does.
+  var owed = stopSpeech && stopSpeech();
+  if (owed && voiceMode) {
+    var own = onDone;
+    onDone = function() { if (own) own(); owed(); };
+  }
   // Cancel any stuck/pending utterances before speaking new one.
   // Safari/WebKit bug: cancel() immediately followed by speak() causes the
   // new utterance to be silently dropped (no onend/onerror fires). We must
@@ -5438,49 +5445,68 @@ function speakText(text, onDone) {
   // cancel() alone is not enough: Safari then fires onend, which would start
   // the next chunk. Finish first, so the late events are ignored.
   stopSpeech = function() {
+    var owed = onDone;
     onDone = null;
     finish('stopped');
     speechSynthesis.cancel();
+    return owed;
   };
 
   var chunks = splitIntoChunks(text);
   console.log('[' + ts() + '] TTS splitting into ' + chunks.length + ' chunks');
 
-  // (A) Idle watchdog: only cancels speech that makes NO progress for the budget.
+  // (A) Idle watchdog: only fails speech that makes NO progress for the budget.
   // It is re-armed on every word boundary, so slow-but-progressing speech is never
   // cut off midway. Voices that don't emit boundary events fall back to the same
   // generous length-based budget the old fixed watchdog used.
-  function armWatchdog(index, chunk) {
-    if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
-    var idleTimeout = Math.max(15000, chunk.length * 100 / speechRate);
-    ttsSafetyTimer = setTimeout(function() {
-      if (!done) {
-        console.warn('[' + ts() + '] TTS idle watchdog on chunk ' + index + ' (no progress for ' + idleTimeout + 'ms) — speak() may have stalled');
-        addSystemBubble('TTS timed out — future replies will have a play button');
-        ttsUnlocked = false;
-        speechSynthesis.cancel();
-        finish('idle-watchdog');
-      }
-    }, idleTimeout);
+  function armWatchdog(chunk, onStall) {
+    if (ttsSafetyTimer) clearTimeout(ttsSafetyTimer);
+    ttsSafetyTimer = setTimeout(onStall, Math.max(15000, chunk.length * 100 / speechRate));
   }
 
-  function speakChunk(index) {
+  function speakChunk(index, isRetry) {
     if (done) return;
     if (index >= chunks.length) {
       finish('all-chunks-done');
       return;
     }
     var chunk = chunks[index];
+    var settled = false; // this attempt ended or failed: ignore its late events
     var utterance = new SpeechSynthesisUtterance(chunk);
     if (selectedVoice) utterance.voice = selectedVoice;
     utterance.rate = speechRate;
+
+    // One more try, from this chunk and not from the start. A second failure
+    // gives up on this text, so that the next message is still read.
+    function fail(reason, stalled) {
+      if (done || settled) return;
+      settled = true;
+      if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
+      console.warn('[' + ts() + '] TTS failed on chunk ' + index + (isRetry ? ' (retry)' : '') + ': ' + reason);
+      speechSynthesis.cancel();
+      if (!isRetry) {
+        // The pause is for Safari, as below.
+        setTimeout(function() { speakChunk(index, true); }, 300);
+        return;
+      }
+      var note = 'Could not finish reading this message aloud.';
+      if (stalled && voiceMode) {
+        ttsUnlocked = false;
+        note += ' Later replies will have a play button.';
+      }
+      addSystemBubble(note);
+      finish(reason);
+    }
+    function onStall() { fail('no progress', true); }
+
     // (A) Each word boundary proves progress — re-arm the idle watchdog.
     utterance.onboundary = function() {
-      if (done) return;
-      armWatchdog(index, chunk);
+      if (done || settled) return;
+      armWatchdog(chunk, onStall);
     };
     utterance.onend = function() {
-      if (done) return;
+      if (done || settled) return;
+      settled = true;
       if (index === 0) {
         var elapsed = Date.now() - ttsStart;
         if (elapsed < 500 && text.length > 20 && /iP(hone|ad|od)/.test(navigator.userAgent)) {
@@ -5490,14 +5516,10 @@ function speakText(text, onDone) {
       if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
       speakChunk(index + 1);
     };
-    utterance.onerror = function(e) {
-      console.error('[' + ts() + '] TTS onerror on chunk ' + index + ':', e.error);
-      addSystemBubble('TTS error: ' + (e.error || 'unknown'));
-      finish('onerror: ' + (e.error || 'unknown'));
-    };
+    utterance.onerror = function(e) { fail('onerror: ' + (e.error || 'unknown'), false); };
     speechSynthesis.speak(utterance);
     console.log('[' + ts() + '] TTS speak() chunk ' + (index + 1) + '/' + chunks.length + ', length=' + chunk.length + ', voice=' + (utterance.voice ? utterance.voice.name : 'default'));
-    armWatchdog(index, chunk);
+    armWatchdog(chunk, onStall);
   }
 
   // Delay speak() after cancel() to work around Safari WebKit bug
@@ -5841,11 +5863,12 @@ function disableVoiceMode() {
     try { voiceRecognition.abort(); } catch(e) {}
     voiceRecognition = null;
   }
-  speechSynthesis.cancel();
-  isSpeaking = false;
   isListening = false;
   ttsUnlocked = false;
   ttsQueue = [];
+  var owed = stopSpeech && stopSpeech();
+  if (owed) owed(); // the quick replies; the mic stays off, as voiceMode is false
+  else speechSynthesis.cancel();
 }
 
 // --- Voice button: the 2-choice menu, and which mode is on ---
@@ -5932,11 +5955,9 @@ btnVoice.addEventListener('click', function() {
   }
   if (isSpeaking) {
     // Interrupt TTS — cancel speech, clear queue, go back to listening
-    speechSynthesis.cancel();
-    isSpeaking = false;
-    btnVoice.classList.remove('speaking');
-    if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
     ttsQueue = [];
+    var owed = stopSpeech && stopSpeech();
+    if (owed) owed();
     micRetryCount = 0;
     setTimeout(startListening, 200);
     return;

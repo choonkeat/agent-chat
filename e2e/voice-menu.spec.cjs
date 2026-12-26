@@ -54,6 +54,11 @@ function fakes() {
     cancel() { const u = current; current = null; synth.speaking = false; if (u) setTimeout(() => u.onend && u.onend({}), 0); },
   };
   w.endSpeech = () => synth.cancel();
+  w.failSpeech = () => { const u = current; current = null; synth.speaking = false; u.onerror({ error: 'synthesis-failed' }); };
+  // As Chrome does it: a cancelled utterance reports an error.
+  w.cancelLikeChrome = () => {
+    synth.cancel = () => { const u = current; current = null; synth.speaking = false; if (u) setTimeout(() => u.onerror && u.onerror({ error: 'interrupted' }), 0); };
+  };
   Object.defineProperty(w, 'speechSynthesis', { value: synth });
   w.SpeechSynthesisUtterance = function (text) { this.text = text; };
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -204,6 +209,7 @@ test('voice and speed are in the menu, also while speaking, and every session re
   await page.locator('#btn-voice').click();
   await expect(page.locator('#voice-menu #voice-select')).toBeVisible();
   await expect(page.locator('#rate-select')).toHaveValue('1');
+  await expect(page.locator('#rate-select option')).toHaveText(['0.75x', '1x', '1.12x', '1.25x', '1.5x', '2x']);
   await page.locator('#rate-select').selectOption('1.5');
   await expect(page.locator('#voice-menu')).toBeVisible();
   expect(await page.evaluate(() => window.said.pop())).toMatchObject({ text: 'This is the new speed', rate: 1.5 });
@@ -271,6 +277,74 @@ for (const [how, act] of /** @type {[string, () => Promise<void>][]} */ ([
     expect((await said()).pop()).toBe('The next one.');
   });
 }
+
+const NOTE = 'Could not finish reading this message aloud';
+
+test('a failed part is read once more, then the rest', async () => {
+  await speakAloud();
+  await reply('A sentence of the long reply, to fill more than one part. '.repeat(6));
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.endSpeech());
+  await page.waitForTimeout(100);
+  expect((await said()).length).toBe(2);
+  await page.evaluate(() => window.failSpeech());
+  await page.waitForTimeout(500);
+  const words = await said();
+  expect(words.length).toBe(3);
+  expect(words[2]).toBe(words[1]);
+  await expect(page.locator('#messages')).not.toContainText(NOTE);
+  await expect(page.locator('#btn-voice')).toHaveClass(/speaking/);
+});
+
+test('a part that fails twice is given up with one note, and the next message is read', async () => {
+  await speakAloud();
+  await reply('Broken');
+  await reply('Waiting behind it');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.failSpeech());
+  await page.waitForTimeout(500);
+  await page.evaluate(() => window.failSpeech());
+  await page.waitForTimeout(500);
+  expect(await said()).toEqual(['Broken.', 'Broken.', 'Waiting behind it.']);
+  await expect(page.getByText(NOTE)).toHaveCount(1);
+});
+
+test('speech that freezes is tried again', async () => {
+  await speakAloud();
+  await reply('Frozen');
+  await page.waitForTimeout(14000);
+  expect(await said()).toEqual(['Frozen.']);
+  await page.waitForTimeout(2500);
+  expect(await said()).toEqual(['Frozen.', 'Frozen.']);
+});
+
+test('stopping the speech is not a failure', async () => {
+  await page.evaluate(() => window.cancelLikeChrome());
+  await speakAloud();
+  await reply('Stopped by a tap');
+  await page.waitForTimeout(300);
+  await page.locator('#messages .bubble.agent').last().click();
+  await page.waitForTimeout(600);
+  expect(await said()).toEqual(['Stopped by a tap.']);
+  await expect(page.locator('#messages')).not.toContainText(NOTE);
+});
+
+test('stopping Conversation mode while it speaks is not a failure, and keeps the quick replies', async () => {
+  await page.evaluate(() => window.cancelLikeChrome());
+  await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Conversation mode' }).click();
+  await page.waitForTimeout(500);
+  await page.evaluate(() => { window.ttsUnlocked = true; window.said = []; });
+  await receive({ type: 'verbalReply', text: 'Which one', ts: Date.now(), quick_replies: ['This one'] });
+  await page.waitForTimeout(300);
+  expect((await said()).length).toBe(1);
+  await page.evaluate(() => window.disableVoiceMode());
+  await page.waitForTimeout(600);
+  expect((await said()).length).toBe(1);
+  expect(await mode()).toBe('off');
+  await expect(page.locator('#messages')).not.toContainText(NOTE);
+  await expect(page.locator('#quick-replies .chip').first()).toHaveText('This one');
+});
 
 test('after a reconnect only the last missed reply is read', async () => {
   await speakAloud();
