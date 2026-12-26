@@ -2,6 +2,32 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [Unreleased]
+
+### Changes
+- **Come back to a chat and it reads the newest message you missed there**, once,
+  with Speak messages aloud on. Older ones are skipped. A chat you have not
+  tapped yet reads it after your first tap.
+
+## [0.32.0] — 2026-12-26
+
+### Changes
+- **Conversation mode no longer rushes you**: your message goes after 10 quiet
+  seconds, with a soft sound after 3. Keep talking and the new words are added.
+  The words so far show above the text box.
+- **Say "wait" or "hold on" for as long as you need**, then "send it". Pause
+  briefly before each. "Hold on" and "wait" on their own no longer interrupt the
+  agent; "stop" still does.
+- **"Um" and "uh" are left out** of spoken messages.
+- **Spoken replies wait** until you have sent the message you are in the middle
+  of.
+
+### Fixes
+- **Spoken words are kept** if the browser stops listening by itself. If the mic
+  stops working, they move to the text box.
+- **The mic is off while a message's "Speak aloud" plays**, so it no longer
+  hears it.
+
 ## [0.31.0] — 2026-12-26
 
 ### Changes

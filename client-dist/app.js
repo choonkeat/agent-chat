@@ -1160,7 +1160,12 @@ function runBubbleAction(action, bubble) {
   } else if (action === 'speak') {
     // This click is a user gesture — it unlocks iOS TTS.
     ttsUnlocked = true;
-    speakText(bubble.innerText, readNextAloud);
+    stopListening(); // or the mic hears it
+    restartQuiet();
+    speakText(bubble.innerText, function() {
+      readNextAloud();
+      if (voiceMode) setTimeout(startListening, 200);
+    });
   } else if (action === 'fork') {
     // New tab keeps the live session alive; any server-side fork error lands in
     // a throwaway tab (see task notes).
@@ -3070,12 +3075,17 @@ function ensureDingCtx() {
 // throughout: a blocked context must not take the finished-run handling down
 // with it.
 function playDing() {
+  playNotes([[880, 0], [1320, 0.13]], 0.2);
+}
+
+/** `notes` are [frequency, seconds from now]. */
+function playNotes(notes, volume) {
   var ctx = ensureDingCtx();
   if (!ctx) return;
   var schedule = function () {
     try {
       var start = ctx.currentTime;
-      [[880, 0], [1320, 0.13]].forEach(function (note) {
+      notes.forEach(function (note) {
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
         osc.connect(gain);
@@ -3085,7 +3095,7 @@ function playDing() {
         // Ramped, not switched: a square-edged start and stop clicks.
         var at = start + note[1];
         gain.gain.setValueAtTime(0.0001, at);
-        gain.gain.exponentialRampToValueAtTime(0.2, at + 0.01);
+        gain.gain.exponentialRampToValueAtTime(volume, at + 0.01);
         gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.22);
         osc.start(at);
         osc.stop(at + 0.24);
@@ -5667,80 +5677,69 @@ function setupSpeechRecognition() {
     addSystemBubble('SpeechRecognition not supported in this browser');
     return;
   }
-  voiceRecognition = new webkitSpeechRecognition();
-  voiceRecognition.continuous = true;
-  voiceRecognition.interimResults = true;
-  voiceRecognition.lang = 'en-US';
+  var rec = voiceRecognition = new webkitSpeechRecognition();
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.lang = 'en-US';
 
-  voiceRecognition.onstart = function() {
+  // A replaced instance still reports late events. Its words are already kept
+  // (settleSpoken), and its end must not stop the instance that followed it.
+  function stale() { return rec !== voiceRecognition; }
+
+  rec.onstart = function() {
+    if (stale()) return;
     isListening = true;
+    micLive = true;
     micRetryCount = 0; // reset backoff on successful start
     btnVoice.classList.add('active');
-    addSystemBubble('Listening...');
+    // A restart in the middle of a message is not news.
+    if (!spokenWaiting()) addSystemBubble('Listening...');
   };
 
-  voiceRecognition.onaudiostart = function() {
+  rec.onaudiostart = function() {
     console.log('[' + ts() + '] Voice: audio capture started');
   };
 
-  voiceRecognition.onspeechstart = function() {
+  rec.onspeechstart = function() {
+    if (stale()) return;
     console.log('[' + ts() + '] Voice: speech detected');
     btnVoice.classList.add('hearing');
+    // An "um" may never become a word. Our own sounds are not speech.
+    if (Date.now() > spokenDeafUntil) restartQuiet();
   };
 
-  voiceRecognition.onspeechend = function() {
+  rec.onspeechend = function() {
     console.log('[' + ts() + '] Voice: speech ended');
     btnVoice.classList.remove('hearing');
   };
 
-  voiceRecognition.onresult = function(e) {
-    // Build full transcript from all results (continuous mode accumulates)
-    var finalTranscript = '';
-    var interimTranscript = '';
-    for (var i = 0; i < e.results.length; i++) {
-      if (e.results[i].isFinal) {
-        finalTranscript += e.results[i][0].transcript;
-      } else {
-        interimTranscript += e.results[i][0].transcript;
+  rec.onresult = function(e) {
+    if (stale()) return;
+    // Aside and starter mode: the words go in the text box, where only a tap on
+    // the button sends them.
+    if (asideMode || starterMode) {
+      var finals = '';
+      for (var i = 0; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finals += e.results[i][0].transcript;
       }
-    }
-
-    // Only act on final results
-    if (!finalTranscript) return;
-
-    // Stop recognition so we don't keep accumulating while processing
-    stopListening();
-
-    var text = finalTranscript.trim();
-    if (!text) return;
-
-    // "stop stop stop" detection
-    if (text.toLowerCase().replace(/[^a-z ]/g, '').trim() === 'stop stop stop') {
-      disableVoiceMode();
+      finals = finals.trim();
+      if (!finals) return;
+      stopListening();
+      if (plain(toWords(finals)) === 'stop stop stop') {
+        disableVoiceMode();
+        return;
+      }
+      addSpokenToAside(finals);
+      setTimeout(startListening, 300);
       return;
     }
-
-    // In aside mode the words are part of the side question. They wait in the
-    // box: only a tap on Ask aside may open the new tab.
-    if (asideMode) {
-      addSpokenToAside(text);
-      setTimeout(function () { if (voiceMode) startListening(); }, 300);
-      return;
-    }
-
-    // Starter mode: nothing may start before the user taps Send.
-    if (starterMode) {
-      addSpokenToAside(text);
-      setTimeout(function () { if (voiceMode) startListening(); }, 300);
-      return;
-    }
-
-    submitUserMessage(text, 'voice');
+    hearSpoken(e.results);
   };
 
-  voiceRecognition.onerror = function(e) {
+  rec.onerror = function(e) {
+    if (stale()) return;
     console.error('[' + ts() + '] Voice recognition error:', e.error);
-    isListening = false;
+    stopListening();
 
     // Non-retryable errors — give up and disable voice mode
     var fatal = ['not-allowed', 'service-not-allowed', 'language-not-supported'];
@@ -5750,28 +5749,268 @@ function setupSpeechRecognition() {
       return;
     }
 
-    // Retryable errors (no-speech, audio-capture, network, aborted, etc.)
-    // Suppress "aborted" when we intentionally stopped recognition (e.g., for TTS playback)
-    if (e.error === 'aborted' && intentionalStop) {
-      intentionalStop = false;
-      return;
-    }
-    intentionalStop = false;
-    addSystemBubble('Voice error: ' + e.error);
+    // Silence is allowed in the middle of a message, so it is not an error there.
+    if (!spokenWaiting() || e.error !== 'no-speech') addSystemBubble('Voice error: ' + e.error);
     retryMic();
   };
 
-  voiceRecognition.onend = function() {
-    isListening = false;
-    intentionalStop = false; // reset flag
+  rec.onend = function() {
+    if (stale()) return;
+    var ran = micLive;
+    settleSpoken();
     // Auto-restart if still in voice mode
     if (voiceMode && !isSpeaking) {
-      retryMic();
+      retryMic(ran);
     }
   };
 }
 
-function retryMic() {
+// --- A spoken message waits before it is sent ---
+//
+// Talking is not typing: a pause is often a thought, not the end. So the words
+// collect in a strip above the text box, and go only after SEND_AFTER_QUIET
+// without speech. Any speech in that time, an "um" too, starts it over. A soft
+// sound comes SEND_WARNING before the end, with time to go on talking.
+//
+//   "hold on"   or "wait": nothing is sent, however long the silence, until
+//   "send it"   sends at once. Without a hold too, if words are waiting.
+//
+// The browser may stop recognition at any time, and on iOS does so in silence.
+// So the words are kept here rather than in the recognition instance, and only
+// time in which the mic is really on counts as quiet: a restart, our own speech
+// or a suspended page cannot send a message early.
+var SEND_AFTER_QUIET = 10000;
+var SEND_WARNING = 7000; // long: recognition reports words a second or more after they are said
+var COMMAND_PAUSE = 1200; // quiet that sets a command apart from a sentence
+var FILLER_RE = /^(u+m+|u+h+m*|e+r+m*|h+m+)$/i;
+var HOLD_RE = /^(?:(?:ok|okay|please) )*(?:(?:wait )*hold on|wait(?: wait)*)(?: (?:a|one))?(?: (?:sec|second|minute|moment))?$/;
+var SEND_IT_RE = /^(?:(?:ok|okay|please|now|yes) )*send it(?: (?:now|please))?$/;
+// "Fix the login page, hold on" is a hold; "tell them to hold on" is not.
+// "Wait" ends too many sentences for this, so it needs a pause before it.
+var TRAILING_HOLD_RE = /(\S+) hold on( (?:a|one) (?:sec|second|minute|moment))?$/;
+var HOLD_IN_SENTENCE = { to: 1, and: 1, can: 1, could: 1, should: 1, will: 1, would: 1, must: 1, i: 1, we: 1, you: 1, they: 1 };
+
+var micLive = false;      // the browser said that it is listening
+var spokenKept = [];      // words of this message from earlier recognition instances
+var spokenHeard = [];     // words of it from the current instance, which may still revise them
+var spokenSkip = 0;       // words of the current instance that are dealt with
+var spokenHold = false;
+var utteranceAt = 0;      // index of the first word since the last pause
+var commandChecked = true; // a pause followed the last words, and they were looked at
+var quietFor = 0;         // ms without speech while the mic was on
+var warned = false;       // the sound before sending was played
+var spokenDeafUntil = 0;  // our own sound is playing
+var spokenTimer = null;
+var spokenTickAt = 0;
+var spokenStrip = null;
+
+function toWords(text) { return text.split(/\s+/).filter(Boolean); }
+function plain(words) { return words.join(' ').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/ +/g, ' ').trim(); }
+function spokenWords() { return spokenKept.concat(spokenHeard); }
+function spokenWaiting() { return spokenHold || spokenKept.length + spokenHeard.length > 0; }
+function endsInStop(text) { return /(^| )stop stop stop$/.test(plain(toWords(text))); }
+
+/** Pure fillers out. "ER" in capitals is a word. */
+function withoutFillers(words) {
+  return words.filter(function(w) {
+    var bare = w.replace(/[^a-z]/gi, '');
+    return !FILLER_RE.test(bare) || /^[A-Z]{2,}$/.test(bare) || /\d/.test(w);
+  });
+}
+
+/** Everything one instance has heard. Some phones repeat what they already
+    reported at the start of the next result; those words are taken once.
+    Outside Android only a repeat of 3 words or more is taken for that. */
+function joinResults(results) {
+  var parts = [];
+  var least = /Android/.test(navigator.userAgent) ? 1 : 3;
+  function repeats(part, words) {
+    return part.length >= least && (plain(words) + ' ').indexOf(plain(part) + ' ') === 0;
+  }
+  for (var i = 0; i < results.length; i++) {
+    var words = toWords(results[i][0].transcript);
+    if (!words.length) continue;
+    if (repeats([].concat.apply([], parts), words)) parts = [words];
+    else if (parts.length && repeats(parts[parts.length - 1], words)) parts[parts.length - 1] = words;
+    else parts.push(words);
+  }
+  return [].concat.apply([], parts);
+}
+
+function restartQuiet() {
+  quietFor = 0;
+  warned = false;
+}
+
+function hearSpoken(results) {
+  var before = spokenWords();
+  spokenHeard = joinResults(results).slice(spokenSkip);
+  micLive = true;
+  var now = spokenWords();
+  // The final result often only adds capitals and commas: that is not speech.
+  if (plain(now) !== plain(before)) {
+    if (commandChecked && now.length > before.length) utteranceAt = before.length;
+    restartQuiet();
+    commandChecked = false;
+    screenUsedAt = Date.now();
+  }
+  if (endsInStop(now.join(' '))) {
+    takeSpoken(now.slice(0, -3));
+    disableVoiceMode();
+    return;
+  }
+  drawSpoken();
+}
+
+/** The current instance is over: keep its words, and ignore its late events. */
+function settleSpoken() {
+  spokenKept = spokenWords();
+  spokenHeard = [];
+  spokenSkip = 0;
+  voiceRecognition = null;
+  isListening = false;
+  micLive = false;
+  btnVoice.classList.remove('hearing');
+}
+
+/** Go on with only these words; the instance will still report the others. */
+function takeSpoken(words) {
+  spokenSkip += spokenHeard.length;
+  spokenKept = words;
+  spokenHeard = [];
+  utteranceAt = words.length;
+  commandChecked = true;
+}
+
+/** After a short pause: were the last words meant for this page? Returns true
+    if the message was sent. */
+function obeySpoken() {
+  commandChecked = true;
+  var words = spokenWords();
+  var last = plain(withoutFillers(words.slice(utteranceAt)));
+  var earlier = withoutFillers(words.slice(0, utteranceAt));
+  if (SEND_IT_RE.test(last) && (spokenHold || earlier.length)) {
+    // With no words before it, "send it" is an answer to the agent.
+    takeSpoken(earlier);
+    sendSpoken();
+    return true;
+  }
+  var trailing = TRAILING_HOLD_RE.exec(plain(words));
+  if (HOLD_RE.test(last)) takeSpoken(earlier);
+  else if (trailing && !HOLD_IN_SENTENCE[trailing[1]]) takeSpoken(words.slice(0, trailing[2] ? -4 : -2));
+  else {
+    // "Stop" on its own is for a running agent, and does not wait.
+    if (spokenHold || !isInterruptPhrase(withoutFillers(words).join(' '), false)) return false;
+    sendSpoken();
+    return true;
+  }
+  spokenHold = true;
+  playSpokenCue([[660, 0], [440, 0.13]]);
+  return false;
+}
+
+function playSpokenCue(notes) {
+  spokenDeafUntil = Date.now() + 1000;
+  playNotes(notes, 0.08);
+}
+
+function tickSpoken() {
+  // At most a second at a time: a suspended page was not listening.
+  var passed = Math.min(Date.now() - spokenTickAt, 1000);
+  spokenTickAt = Date.now();
+  var connected = activeWs && activeWs.readyState === WebSocket.OPEN;
+  if (micLive && !isSpeaking && !asideMode && connected) {
+    quietFor += passed;
+    if (!commandChecked && quietFor >= COMMAND_PAUSE && obeySpoken()) return;
+    if (!spokenHold) {
+      if (quietFor >= SEND_AFTER_QUIET) { sendSpoken(); return; }
+      if (!warned && quietFor >= SEND_AFTER_QUIET - SEND_WARNING && withoutFillers(spokenWords()).length) {
+        warned = true;
+        playSpokenCue([[587, 0], [784, 0.13]]);
+      }
+    }
+  }
+  drawSpoken();
+}
+
+function forgetSpoken() {
+  spokenKept = [];
+  spokenHeard = [];
+  spokenHold = false;
+  utteranceAt = 0;
+  commandChecked = true;
+  restartQuiet();
+  drawSpoken();
+}
+
+function sendSpoken() {
+  var text = withoutFillers(spokenWords()).join(' ');
+  stopListening(); // a new instance for the next message
+  forgetSpoken();
+  if (text) submitUserMessage(text, 'voice');
+  if (ttsQueue.length > 0 && !isSpeaking) speakNextQueued();
+  else setTimeout(startListening, 300);
+}
+
+/** Voice mode ends with words still waiting: they go in the text box. */
+function keepSpokenInBox() {
+  var text = withoutFillers(spokenWords()).join(' ');
+  forgetSpoken();
+  if (!text) return;
+  if (asideMode) {
+    asideMode.text += (asideMode.text && !/\s$/.test(asideMode.text) ? ' ' : '') + text;
+    return;
+  }
+  addSpokenToAside(text);
+  saveDraftNow();
+}
+window.addEventListener('pagehide', keepSpokenInBox);
+
+function spokenStatus() {
+  if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return 'Waiting for the connection';
+  if (spokenHold) return 'On hold. Say \u201csend it\u201d when you are done';
+  if (!micLive) return 'Mic is restarting';
+  if (warned) return 'Sending in ' + Math.max(1, Math.ceil((SEND_AFTER_QUIET - quietFor) / 1000)) + '\u2026 keep talking to add more';
+  return 'Listening. Say \u201cwait\u201d for more time';
+}
+
+function drawSpoken() {
+  if (!spokenWaiting()) {
+    clearInterval(spokenTimer);
+    spokenTimer = null;
+    if (spokenStrip) spokenStrip.remove();
+    spokenStrip = null;
+    return;
+  }
+  if (!spokenTimer) {
+    spokenTickAt = Date.now();
+    spokenTimer = setInterval(tickSpoken, 200);
+  }
+  if (!spokenStrip) {
+    spokenStrip = document.createElement('div');
+    spokenStrip.id = 'spoken-strip';
+    spokenStrip.innerHTML = '<div class="spoken-status"></div><div class="spoken-text"></div>';
+    var bar = document.getElementById('input-bar');
+    bar.parentNode.insertBefore(spokenStrip, bar);
+  }
+  spokenStrip.classList.toggle('held', spokenHold);
+  spokenStrip.classList.toggle('sending', warned && !spokenHold);
+  setText(spokenStrip.firstChild, spokenStatus());
+  // The newest words stay in view.
+  if (setText(spokenStrip.lastChild, withoutFillers(spokenWords()).join(' '))) {
+    spokenStrip.lastChild.scrollTop = spokenStrip.lastChild.scrollHeight;
+    scrollToBottom(false);
+  }
+}
+
+function setText(el, text) {
+  if (el.textContent === text) return false;
+  el.textContent = text;
+  return true;
+}
+
+/** `ran`: it was listening and just ended, so be quick: words said now are missed. */
+function retryMic(ran) {
   if (!voiceMode) return;
   if (isSpeaking) return; // don't restart mic during TTS playback
   if (micRetryTimer) return; // a retry is already scheduled
@@ -5780,14 +6019,11 @@ function retryMic() {
     disableVoiceMode();
     return;
   }
-  var delay = micRetryBaseDelay * Math.pow(2, micRetryCount);
+  var delay = ran ? 250 : micRetryBaseDelay * Math.pow(2, micRetryCount);
   micRetryCount++;
   console.log('[' + ts() + '] Mic retry ' + micRetryCount + '/' + micRetryMax + ' in ' + delay + 'ms');
   // Recreate recognition instance to clear any bad state
-  if (voiceRecognition) {
-    try { voiceRecognition.abort(); } catch(e) {}
-    voiceRecognition = null;
-  }
+  stopListening();
   micRetryTimer = setTimeout(function() {
     micRetryTimer = null;
     if (!voiceMode || isSpeaking) return;
@@ -5801,10 +6037,7 @@ function startListening() {
   if (isSpeaking) return; // don't start mic during TTS
   // Always recreate recognition instance — reusing a stopped instance can
   // silently fail on mobile browsers (especially iOS Safari/Chrome).
-  if (voiceRecognition) {
-    try { voiceRecognition.abort(); } catch(e) {}
-    voiceRecognition = null;
-  }
+  stopListening();
   setupSpeechRecognition();
   if (!voiceRecognition) return;
   try {
@@ -5818,19 +6051,15 @@ function startListening() {
   }
 }
 
-var intentionalStop = false; // suppress "aborted" error when we stop recognition for TTS
-
 function stopListening() {
   if (micRetryTimer) { clearTimeout(micRetryTimer); micRetryTimer = null; }
-  if (!voiceRecognition) return;
-  intentionalStop = true;
+  var rec = voiceRecognition;
+  settleSpoken(); // first: abort() may report its end at once
+  if (!rec) return;
   // Use abort() + destroy instead of stop() to immediately release the audio
   // session. On iOS, stop() keeps the input session alive until onend fires,
   // which blocks SpeechSynthesis from outputting audio.
-  try { voiceRecognition.abort(); } catch(e) {}
-  voiceRecognition = null;
-  isListening = false;
-  btnVoice.classList.remove('hearing');
+  try { rec.abort(); } catch(e) {}
 }
 
 function enableVoiceMode() {
@@ -5898,9 +6127,14 @@ function enableVoiceMode() {
     if (typeof speechSynthesis !== 'undefined' && speechSynthesis.getVoices().length === 0) {
       addSystemBubble('Warning: no TTS voices found — agent replies will not be spoken aloud');
     }
-    // Re-create recognition instance each time voice mode is enabled
-    setupSpeechRecognition();
-    setTimeout(startListening, 300);
+    // Not while "Ready" is spoken, or the mic hears it. Not forever either:
+    // Safari can say it is speaking when it is not.
+    var waited = 0;
+    setTimeout(function listenAfterReady() {
+      waited += 300;
+      if (waited < 2000 && typeof speechSynthesis !== 'undefined' && speechSynthesis.speaking) setTimeout(listenAfterReady, 300);
+      else startListening();
+    }, 300);
   }).catch(function(err) {
     console.error('Microphone permission denied:', err);
     voiceStarting = false;
@@ -5916,11 +6150,7 @@ function disableVoiceMode() {
   if (micRetryTimer) { clearTimeout(micRetryTimer); micRetryTimer = null; }
   if (ttsSafetyTimer) { clearTimeout(ttsSafetyTimer); ttsSafetyTimer = null; }
   stopListening();
-  if (voiceRecognition) {
-    try { voiceRecognition.abort(); } catch(e) {}
-    voiceRecognition = null;
-  }
-  isListening = false;
+  keepSpokenInBox();
   ttsUnlocked = false;
   ttsQueue = [];
   var owed = stopSpeech && stopSpeech();
@@ -6352,19 +6582,24 @@ function spokenText(markdown, filePaths) {
 
 // --- TTS queue: speak verbal replies sequentially without interrupting ---
 
-function speakVerbalReply(text, quickReplies) {
+function speakNextQueued() {
+  var next = ttsQueue.shift();
+  console.log('[' + ts() + '] TTS queue: playing next (' + ttsQueue.length + ' remaining)');
+  speakVerbalReply(next.text, next.quickReplies, next.shown);
+}
+
+/** `shown`: the quick replies are on screen already, or were answered since. */
+function speakVerbalReply(text, quickReplies, shown) {
   // Stop mic before TTS to prevent conflict and runaway restart loop
   stopListening();
   var hasQuickReplies = quickReplies && quickReplies.length > 0;
   var onDone = function() {
     // Drain queue: if more replies arrived while speaking, play the next one
     if (ttsQueue.length > 0) {
-      var next = ttsQueue.shift();
-      console.log('[' + ts() + '] TTS queue: playing next (' + ttsQueue.length + ' remaining)');
-      speakVerbalReply(next.text, next.quickReplies);
+      speakNextQueued();
       return;
     }
-    if (hasQuickReplies) enableInput(quickReplies);
+    if (hasQuickReplies && !shown) enableInput(quickReplies);
     // Resume listening if voice mode is on
     if (voiceMode) {
       micRetryCount = 0;
@@ -6381,6 +6616,7 @@ function speakVerbalReply(text, quickReplies) {
     // TTS warmup did not succeed (likely iframe restriction on iOS).
     // Pulse the bubble's play button so user gesture unlocks TTS.
     pulseLastTtsButton(onDone);
+    setTimeout(startListening, 300); // there may be no tap
   }
 }
 
@@ -6683,6 +6919,10 @@ function connect() {
         } else if (isSpeaking) {
           console.log('[' + ts() + '] TTS busy — queuing reply');
           ttsQueue.push({ text: data.text || '', quickReplies: data.quick_replies });
+        } else if (voiceMode && spokenWaiting()) {
+          // The user is in the middle of a message: do not talk over them.
+          if (!isProgress) enableInput(data.quick_replies);
+          ttsQueue.push({ text: data.text || '', quickReplies: data.quick_replies, shown: true });
         } else {
           speakVerbalReply(data.text || '', data.quick_replies);
         }
@@ -7606,6 +7846,13 @@ function enterAsideMode(quote) {
 
   asideMode = { quote: quote, strip: strip, text: chatInput.value, files: stagedFiles, placeholder: chatInput.placeholder };
   chatEl.classList.add('aside-mode');
+  if (voiceMode && spokenWaiting()) {
+    // Words for this chat wait until the side question is done. A new instance,
+    // as this one would report them again.
+    stopListening();
+    restartQuiet();
+    setTimeout(startListening, 300);
+  }
   stagedFiles = [];
   chatInput.value = '';
   chatInput.placeholder = 'Your side question';
