@@ -633,6 +633,19 @@ body {
   font-size: 0.72rem;
   line-height: 1.4;
 }
+/* "Fix login (session)": a long name is cut short, "(session)" never is. */
+.from-name.session {
+  display: flex;
+  white-space: pre;
+}
+.from-name.session > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.from-name.session > :last-child {
+  flex: none;
+}
 .avatar {
   position: absolute;
   bottom: 0;

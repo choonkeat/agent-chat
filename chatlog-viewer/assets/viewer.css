@@ -215,6 +215,10 @@ body.archive .chat.shared,
   font-size: 0.72rem;
   line-height: 1.4;
 }
+/* "Fix login (session)": a long name is cut short, "(session)" never is. */
+.from-name.session { display: flex; white-space: pre; }
+.from-name.session > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.from-name.session > :last-child { flex: none; }
 .bubble.user > .from-name { left: auto; right: 12px; }
 /* Another agent session's message: on the left, under its name. */
 .bubble.user.mate,
@@ -241,6 +245,7 @@ body.archive .chat > .bubble.user.mate { align-self: flex-start; background: #1e
 .bubble.user > .avatar { left: auto; right: -36px; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar.logo { background: #fff; }
+.avatar.emoji { background: #374151; font-size: 16px; }
 .avatar.logo img { width: 17px; height: 17px; object-fit: contain; }
 
 /* "User4821 is now Ann" */

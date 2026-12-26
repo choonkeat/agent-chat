@@ -2,6 +2,13 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [0.29.0] — Unreleased
+
+### Changes
+- **When another agent session writes in your chat, everyone gets a name and
+  icon**: that session has a robot and "(session)" after its name, also in saved
+  chats.
+
 ## [0.28.0] — 2026-12-26
 
 ### Changes
