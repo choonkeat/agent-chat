@@ -167,8 +167,10 @@ func TestTyping(t *testing.T) {
 	if m := ben.until("typing"); m["on"] != false {
 		t.Errorf("after leaving: %v", m)
 	}
-	if n := len(bus.History()); n != 0 {
-		t.Errorf("typing was logged: %d events", n)
+	for _, e := range bus.History() {
+		if e.Type == "typing" {
+			t.Error("typing was logged")
+		}
 	}
 }
 
@@ -176,8 +178,7 @@ func TestARenameIsALineOfItsOwn(t *testing.T) {
 	join := profileRoom(t)
 	ben, ann := join(""), join("k")
 	ann.send(`{"type":"sender","key":"k","name":"Office"}`)
-	ann.send(`{"type":"profile","id":"a1","name":"User4821"}`)
-	ann.send(`{"type":"profile","id":"a1","name":"User4822"}`) // has written nothing yet
+	ann.send(`{"type":"profile","id":"a1","name":"User4822"}`)
 	ann.send(`{"type":"message","text":"hi"}`)
 	if m := ben.until("profile"); m["was"] != nil || m["profile"].(map[string]any)["name"] != "User4822" {
 		t.Errorf("first: %v", m)
@@ -196,7 +197,7 @@ func TestARenameIsALineOfItsOwn(t *testing.T) {
 	for _, e := range h {
 		got += renderChatBubble(e, &st, nil)
 	}
-	if want := "<small>from User4822</small><br>\n**USER**\n\n> hi\n\n<small>User4822 is now A&#95;n</small><br>\n\n"; got != want {
+	if want := "<small>User4822 joined</small><br>\n\n<small>from User4822</small><br>\n**USER**\n\n> hi\n\n<small>User4822 is now A&#95;n</small><br>\n\n"; got != want {
 		t.Errorf("log: %q", got)
 	}
 }

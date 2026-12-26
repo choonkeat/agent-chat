@@ -179,8 +179,8 @@ func (eb *EventBus) PublishProfile(p ChatProfile) {
 	eb.Publish(e)
 }
 
-// UpdateProfile is PublishProfile for somebody who has already written here.
-// Others stay out of the log until they do.
+// UpdateProfile is PublishProfile for somebody the log already knows: a teammate
+// who has joined (presence.go), or anybody who has written here.
 func (eb *EventBus) UpdateProfile(p ChatProfile) {
 	eb.profileMu.Lock()
 	_, known := eb.profiles[p.ID]

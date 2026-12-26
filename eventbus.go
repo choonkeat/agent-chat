@@ -78,7 +78,8 @@ type Event struct {
 	Sender      string `json:"sender,omitempty"`
 	FromSession string `json:"from_session,omitempty"`
 	SessionName string `json:"session_name,omitempty"`
-	// Profile is the person a "profile" event introduces.
+	// Profile is the person a "profile" event introduces, or who a "joined" or
+	// "left" event is about (presence.go).
 	Profile *ChatProfile `json:"profile,omitempty"`
 	// Was, on a "profile" event in a shared chat, is the name the person had
 	// until now. Only then does the event show, as "Was is now Name".
@@ -129,6 +130,7 @@ type ExportHandle struct {
 // queue, and maintains an in-memory event log for browser reconnect.
 type EventBus struct {
 	shared    atomic.Bool // see profile.go
+	presence  presence    // see presence.go
 	profileMu sync.Mutex
 	profiles  map[string]ChatProfile // last published, by id (guarded by profileMu)
 
@@ -219,6 +221,7 @@ func NewEventBusWithLog(path string) (*EventBus, error) {
 		lastQuickReplies: lastQR,
 	}
 	eb.restoreProfiles(events)
+	eb.restorePresence(events)
 	// Re-enqueue messages that were still pending when the server stopped. The
 	// event log survives a restart but the in-memory queue does not, so without
 	// this a pending userMessage becomes a "ghost" bubble: the browser replays it
@@ -688,13 +691,21 @@ func (eb *EventBus) HasQueuedMessages() bool {
 	return len(eb.msgQueue) > 0
 }
 
-// HasHistory reports whether any events have been logged this session. A fresh
-// chat (no agent messages, draws, or progress yet) returns false — used to
-// decide whether to seed welcome quick replies on connect.
+// HasHistory reports whether anything but people coming and going has been
+// logged this session. A fresh chat (no agent messages, draws, or progress yet)
+// returns false — used to decide whether to seed welcome quick replies on
+// connect.
 func (eb *EventBus) HasHistory() bool {
 	eb.mu.RLock()
 	defer eb.mu.RUnlock()
-	return len(eb.eventLog) > 0
+	for _, e := range eb.eventLog {
+		switch e.Type {
+		case "profile", eventJoined, eventLeft:
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // RemoveFromQueue atomically pulls every queued message, drops the one with

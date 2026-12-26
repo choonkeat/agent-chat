@@ -789,7 +789,7 @@ body {
   opacity: 0.6;
 }
 
-/* "User4821 is now Ann" */
+/* "User4821 is now Ann", "Ann joined", "Ann left" */
 .renamed {
   align-self: center;
   color: var(--text-muted);

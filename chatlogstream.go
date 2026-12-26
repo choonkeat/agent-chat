@@ -609,7 +609,7 @@ func (s *chatLogStream) HandleEvent(e Event) {
 		return
 	}
 	switch e.Type {
-	case "userMessage", "agentMessage", "verbalReply", "mcpApp", "mcpAppCall", "profile":
+	case "userMessage", "agentMessage", "verbalReply", "mcpApp", "mcpAppCall", "profile", eventJoined, eventLeft:
 	default:
 		return
 	}
