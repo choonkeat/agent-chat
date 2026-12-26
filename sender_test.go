@@ -68,7 +68,7 @@ func TestSenderNameFromTheServer(t *testing.T) {
 	if e := say(`{"type":"message","text":"three"}`); e.From != "Office" {
 		t.Errorf("after a rename: %+v", e)
 	}
-	if got := bus.History()[1].From; got != "Ann's machine" {
+	if got := bus.History()[2].From; got != "Ann's machine" {
 		t.Errorf("an earlier message was renamed to %q", got)
 	}
 	if got := labelled(bus.DrainMessages(), saidVerb); got != "Another user said: early\n\nAnother user, Ann's machine, said: one\n\nAnother user, Ann's machine, said: two\n\nAnother user, Office, said: three" {

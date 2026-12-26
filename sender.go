@@ -29,6 +29,7 @@ type wsSender struct {
 	key, name string
 	profile   ChatProfile // what the page says (profile.go)
 	isTyping  bool
+	attendee  *attendee // presence.go
 }
 
 func newWSSender(r *http.Request) *wsSender {
