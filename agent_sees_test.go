@@ -29,6 +29,8 @@ type agentSeesCase struct {
 func agentSeesCases() []agentSeesCase {
 	style := "Reply for a reader with ADHD: lead with the next action, number multi-step work, cut all preamble, recap, and closers."
 	attached := []FileRef{{Path: "/tmp/agent-chat-uploads/pasted-207-lines.txt", Type: "text/plain", Size: 2048}}
+	ann := UserMessage{Text: "Fix the login page", From: "Ann", Sender: senderTeammate}
+	session := UserMessage{Text: "The login page is done", Sender: senderSession, FromSession: "mybox/1234"}
 	return []agentSeesCase{
 		{"check_messages: typed message + message style + attachment (full guidance, sent every 10th delivery)", func() string {
 			guidanceDeliveries.Store(0)
@@ -51,12 +53,31 @@ func agentSeesCases() []agentSeesCase {
 			guidanceDeliveries.Store(0)
 			return composeCheckMessagesResult(nil, []UserMessage{{Text: "\U0001f3a4 what's the status"}})
 		}},
-		{"check_messages: a teammate's message, then one from the session's own machine", func() string {
+		{"check_messages: another user's message", func() string {
 			guidanceDeliveries.Store(1)
-			return composeCheckMessagesResult(nil, []UserMessage{
-				{Text: "Fix the login page", From: "Ann's machine"},
-				{Text: "and the signup page"},
-			})
+			return composeCheckMessagesResult(nil, []UserMessage{ann})
+		}},
+		{"check_messages: another agent session's message", func() string {
+			guidanceDeliveries.Store(1)
+			return composeCheckMessagesResult(nil, []UserMessage{session})
+		}},
+		{"check_messages: another agent session's message (full guidance)", func() string {
+			guidanceDeliveries.Store(0)
+			return composeCheckMessagesResult(nil, []UserMessage{session})
+		}},
+		{"send_message was waiting: another user and a session wrote before the user answered", func() string {
+			guidanceDeliveries.Store(1)
+			return userRespondedText([]UserMessage{ann, session, {Text: "Yes, go ahead"}})
+		}},
+		{"check_messages: the same mix, one message redelivered (full guidance)", func() string {
+			guidanceDeliveries.Store(0)
+			return composeCheckMessagesResult([]UserMessage{ann}, []UserMessage{session, {Text: "and the signup page"}})
+		}},
+		{"send_progress: another user's message while the agent works", func() string {
+			guidanceDeliveries.Store(1)
+			b := NewEventBus()
+			b.pushUserMessage(ann)
+			return appendBargeIn(b, progressAck)
 		}},
 		{"check_messages: nothing waiting", func() string {
 			return composeCheckMessagesResult(nil, nil)

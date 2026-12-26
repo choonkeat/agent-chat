@@ -14,6 +14,9 @@ All notable changes to agent-chat are documented in this file.
   always "claude" (needs a newer swe-swe).
 - **"Agent stuck?" now offers Look and Nudge**: Look opens the agent's terminal,
   and Nudge stops its current work so it reads your messages.
+- **The agent is told who each message is from**: you, another user by name, or
+  another agent session, whose name shows on its message in the chat (sessions
+  need a newer swe-swe).
 
 ### Fixes
 - **Chats in a git worktree save their log** when `AGENT_CHAT_EXPORT_DIR` points

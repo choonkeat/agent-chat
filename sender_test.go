@@ -71,7 +71,7 @@ func TestSenderNameFromTheServer(t *testing.T) {
 	if got := bus.History()[1].From; got != "Ann's machine" {
 		t.Errorf("an earlier message was renamed to %q", got)
 	}
-	if got := FormatMessages(bus.DrainMessages()); got != "early\n\n[from Ann's machine] one\n\n[from Ann's machine] two\n\n[from Office] three" {
+	if got := labelled(bus.DrainMessages(), saidVerb); got != "Another user said: early\n\nAnother user, Ann's machine, said: one\n\nAnother user, Ann's machine, said: two\n\nAnother user, Office, said: three" {
 		t.Errorf("the agent receives:\n%s", got)
 	}
 }
@@ -117,7 +117,7 @@ func TestSenderSurvivesARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	if got := FormatMessages(b.DrainMessages()); got != "[from Ann's machine] still waiting" {
+	if got := labelled(b.DrainMessages(), saidVerb); got != "Another user, Ann's machine, said: still waiting" {
 		t.Errorf("got %q", got)
 	}
 	if got := b.History()[0].From; got != "Ann's machine" {

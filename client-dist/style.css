@@ -586,7 +586,7 @@ body {
 .shared .bubble.run-first {
   margin-top: 0.5rem;
 }
-.shared .bubble.named {
+#messages .bubble.named {
   margin-top: 1.4rem;
 }
 /* The time between two messages already sets them apart. */
@@ -597,26 +597,26 @@ body {
   border-bottom-left-radius: 12px;
   border-bottom-right-radius: 12px;
 }
-.shared .bubble.user.mate {
+#messages .bubble.user.mate {
   align-self: flex-start;
   background: var(--mate-bg);
   color: var(--mate-text);
   border-bottom-right-radius: 12px;
 }
-.shared .bubble.user.mate.run-last {
+#messages .bubble.user.mate.run-last {
   border-bottom-left-radius: 3px;
 }
-.shared .bubble.user.mate a {
+#messages .bubble.user.mate a {
   color: inherit;
 }
-.shared .bubble.user.mate blockquote {
+#messages .bubble.user.mate blockquote {
   color: inherit;
   border-left-color: currentColor;
 }
-.shared .bubble.user.mate .reset-cmd {
+#messages .bubble.user.mate .reset-cmd {
   background: var(--code-bg);
 }
-.shared .bubble.user.mate .bubble-pending-menu {
+#messages .bubble.user.mate .bubble-pending-menu {
   left: auto;
   right: -32px;
 }

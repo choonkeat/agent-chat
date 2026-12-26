@@ -70,10 +70,10 @@ func SeedToolCounters(events []Event) {
 	checkMessagesCount.Store(cm)
 }
 
-// isVoiceMessage returns true if any message is a voice message (prefixed with 🎤).
+// isVoiceMessage returns true if any message is a voice message.
 func isVoiceMessage(msgs []UserMessage) bool {
 	for _, m := range msgs {
-		if strings.HasPrefix(m.Text, "\U0001f3a4 ") {
+		if m.isVoice() {
 			return true
 		}
 	}
@@ -105,11 +105,19 @@ const fullGuidanceEvery = 10
 // deliveryGuidance is the block appended after every user message handed to the
 // agent (via send_message / send_verbal_reply return, check_messages, or a
 // barge-in append) so the framing is uniform regardless of delivery path.
-func deliveryGuidance(msgs []UserMessage) string {
+//
+// verb is the one the messages were labelled with (see labelled).
+func deliveryGuidance(msgs []UserMessage, verb string) string {
 	if guidanceDeliveries.Add(1)%fullGuidanceEvery == 1 {
-		return execTemplate("execute-not-echo", nil) + "\n\n" + voiceSuffix(msgs)
+		return executeLine(msgs, verb, "") + "\n\n" + voiceSuffix(msgs)
 	}
-	return execTemplate("execute-not-echo-short", nil) + "\n\n" + voiceSuffixShort(msgs)
+	return executeLine(msgs, verb, "-short") + "\n\n" + voiceSuffixShort(msgs)
+}
+
+// delivered is a batch as the agent receives it: every message under its
+// sender, then what to do with them.
+func delivered(msgs []UserMessage, verb string) string {
+	return labelled(msgs, verb) + "\n\n" + deliveryGuidance(msgs, verb)
 }
 
 // executeNotEchoGuidance is the full form carried by every fullGuidanceEvery-th
@@ -147,17 +155,17 @@ var emptyQueueGuidance = builtinText("empty-queue")
 func composeCheckMessagesResult(limbo, fresh []UserMessage) string {
 	redelivery := ""
 	if len(limbo) > 0 {
-		redelivery = "---REDELIVERY---\nRedelivering earlier user message(s) whose delivery to you may have been lost in transit (e.g. a timed-out send_message). If you have already seen and handled these, ignore them — do NOT re-execute or re-reply. Otherwise treat them as the user's message now.\nUser said: " + FormatMessages(limbo)
+		redelivery = "---REDELIVERY---\nRedelivering earlier message(s) whose delivery to you may have been lost in transit (e.g. a timed-out send_message). If you have already seen and handled these, ignore them — do NOT re-execute or re-reply. Otherwise act on them now.\n" + labelled(limbo, saidVerb)
 	}
 	switch {
 	case len(fresh) == 0 && len(limbo) == 0:
 		return execTemplate("empty-queue", nil)
 	case len(fresh) == 0:
-		return redelivery + "\n\n" + deliveryGuidance(limbo)
+		return redelivery + "\n\n" + deliveryGuidance(limbo, saidVerb)
 	case len(limbo) == 0:
-		return "User said: " + FormatMessages(fresh) + "\n\n" + deliveryGuidance(fresh)
+		return delivered(fresh, saidVerb)
 	default:
-		return "User said: " + FormatMessages(fresh) + "\n\n" + deliveryGuidance(fresh) + "\n\n" + redelivery
+		return delivered(fresh, saidVerb) + "\n\n" + redelivery
 	}
 }
 
@@ -230,14 +238,14 @@ func appendBargeIn(bus *EventBus, text string) string {
 		return text
 	}
 	bus.SetLastVoice(isVoiceMessage(msgs))
-	return text + "\n\n---BARGE-IN---\nUser said: " + FormatMessages(msgs) + "\n\n" + deliveryGuidance(msgs)
+	return text + "\n\n---BARGE-IN---\n" + delivered(msgs, saidVerb)
 }
 
 // userRespondedText is what every blocking tool hands back when the user
 // replies: the formatted messages, the do-not-echo guidance, and the reply
 // instructions in text or voice form.
 func userRespondedText(msgs []UserMessage) string {
-	return "User responded: " + FormatMessages(msgs) + "\n\n" + deliveryGuidance(msgs)
+	return delivered(msgs, "responded")
 }
 
 // waitForUserReply parks on the message queue until the user says something,
@@ -408,7 +416,7 @@ func maxDailyIndex(dir, prefix string) int {
 func registerTools(server *mcp.Server, bus *EventBus) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "send_message",
-		Description: "The ONLY channel the user sees in text mode. Use it for EVERY user-visible message: questions, status, final answers, errors, acknowledgments. Plain text in your response is invisible to the user — if you don't call send_message, the user sees nothing. Blocks until the user responds; the user's reply is RETURNED by this call as `User responded: …` — that IS the message. This tool is TERMINAL: call it when the task is COMPLETE, when you need a decision only the user can make, or to confirm before a risky/destructive step. But if you have promised an artifact and can safely continue, you are NOT blocked — do not finalize and do not ask permission to keep going; keep the same turn alive, execute the work, and send non-blocking send_progress updates at least every 60 seconds. Ending your turn SUSPENDS execution — there is no background worker, so a premature send_message silently pauses unfinished work. Always end a *completed* task by calling send_message with the result and waiting; never end your turn silently. You do NOT need to poll for user messages — any barge-in the user sends while you are working will be appended to the next send_progress return after a `---BARGE-IN---` sentinel.\n\n`first_quick_reply` is a SINGLE plain string — the primary suggested reply shown to the user (e.g. \"Yes, proceed\"). `more_quick_replies` is an array of additional option strings (e.g. [\"Wait\", \"Cancel\"]). Do NOT pass a JSON-encoded array as `first_quick_reply`; it must be a plain string.\n\nOptionally pass `image_urls` with an array of absolute paths to local image files (e.g., screenshots) to include them inline in the message.",
+		Description: "The ONLY channel the user sees in text mode. Use it for EVERY user-visible message: questions, status, final answers, errors, acknowledgments. Plain text in your response is invisible to the user — if you don't call send_message, the user sees nothing. Blocks until the user responds; the user's reply is RETURNED by this call as `User responded: …` — that IS the message. A message from somebody else can end the wait too; it says so (`Another user, NAME, said: …` or `Another agent session wrote this (…): …`) and is not the user's reply. This tool is TERMINAL: call it when the task is COMPLETE, when you need a decision only the user can make, or to confirm before a risky/destructive step. But if you have promised an artifact and can safely continue, you are NOT blocked — do not finalize and do not ask permission to keep going; keep the same turn alive, execute the work, and send non-blocking send_progress updates at least every 60 seconds. Ending your turn SUSPENDS execution — there is no background worker, so a premature send_message silently pauses unfinished work. Always end a *completed* task by calling send_message with the result and waiting; never end your turn silently. You do NOT need to poll for user messages — any barge-in the user sends while you are working will be appended to the next send_progress return after a `---BARGE-IN---` sentinel.\n\n`first_quick_reply` is a SINGLE plain string — the primary suggested reply shown to the user (e.g. \"Yes, proceed\"). `more_quick_replies` is an array of additional option strings (e.g. [\"Wait\", \"Cancel\"]). Do NOT pass a JSON-encoded array as `first_quick_reply`; it must be a plain string.\n\nOptionally pass `image_urls` with an array of absolute paths to local image files (e.g., screenshots) to include them inline in the message.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, params *MessageParams) (*mcp.CallToolResult, any, error) {
 		// Tick the ordinal regardless of whether we actually publish a bubble:
 		// the corresponding tool_use entry IS written to the agent's .jsonl
@@ -638,7 +646,7 @@ func registerTools(server *mcp.Server, bus *EventBus) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "check_messages",
-		Description: "Drain pending user messages from the queue. Returns user messages prefixed with `User said: …` when present. When the queue is empty, returns `{\"queue\":\"empty\"}` followed by guidance NOT to send a user-visible reply just to report the empty state — return to your previous task or wait silently. The result may also carry a `---REDELIVERY---` section repeating earlier message(s) whose delivery to you may have been lost (e.g. a timed-out send_message) — ignore any you have already handled.",
+		Description: "Drain pending user messages from the queue. Returns user messages prefixed with `User said: …` when present; messages from anybody else start with `Another user, NAME, said: …` or `Another agent session wrote this (…): …`. When the queue is empty, returns `{\"queue\":\"empty\"}` followed by guidance NOT to send a user-visible reply just to report the empty state — return to your previous task or wait silently. The result may also carry a `---REDELIVERY---` section repeating earlier message(s) whose delivery to you may have been lost (e.g. a timed-out send_message) — ignore any you have already handled.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, params *EmptyParams) (*mcp.CallToolResult, any, error) {
 		// Tick per call (empty or not) so the ordinal stays aligned with the
 		// .jsonl-side count of check_messages tool_use entries.
@@ -930,11 +938,14 @@ func registerOrchestratorTools(server *mcp.Server, bus *EventBus) {
 	type PushMessageParams struct {
 		Text  string       `json:"text" jsonschema:"Message text to inject into the chat"`
 		Files []PushedFile `json:"files,omitempty" jsonschema:"Files to attach, already uploaded to an agent-chat on this machine"`
+		// Set by swe-swe's server when another agent session sends the message.
+		FromName    string `json:"from_name,omitempty" jsonschema:"Name of the agent session that wrote the message. Without from_name and from_session the message is the user's own."`
+		FromSession string `json:"from_session,omitempty" jsonschema:"Address of that session, for a reply"`
 	}
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "send_chat_message",
-		Description: "Send a message into the agent's chat queue, as if a user sent it from the browser.",
+		Description: "Send a message into the agent's chat queue, as if a user sent it from the browser, or as another agent session's when from_session says so.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, params *PushMessageParams) (*mcp.CallToolResult, any, error) {
 		if params.Text == "" && len(params.Files) == 0 {
 			return &mcp.CallToolResult{
@@ -945,7 +956,7 @@ func registerOrchestratorTools(server *mcp.Server, bus *EventBus) {
 		text, files := adoptAsideFiles(params.Text)
 		text, pushed := adoptPushedFiles(text, params.Files)
 		files = append(files, pushed...)
-		bus.ReceiveUserMessage(text, files, "")
+		bus.ReceiveUserCommand(sessionSender(params.FromName, params.FromSession), "", text, files, "")
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{&mcp.TextContent{Text: "message pushed"}},
 		}, nil, nil

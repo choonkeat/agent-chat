@@ -99,15 +99,21 @@ func TestNoStyleNoLabel(t *testing.T) {
 // `swe-npx -y @choonkeat/agent-chat`, so every installed swe-swe gets the
 // newest agent-chat; these strings must keep matching guards already deployed.
 //
-//   - Turn start: awk /User said:|User responded:/ (releases 75bd769a7..2.43.2).
+//   - Turn start: awk /User said:|User responded:/ (releases 75bd769a7..2.43.2),
+//     later also "Another agent session wrote this", and "Another user, NAME,
+//     said:" since the release after 2.46.0.
 //   - Empty queue is an allowed silent turn: grep 'queue.\{0,8\}empty'
 //     (since 88bbed485).
 func TestDeliveriesMatchReleasedSweSweStopGuard(t *testing.T) {
 	msgs := []UserMessage{{Text: glueText, Template: glueStyle}}
-	turnStart := regexp.MustCompile(`User said:|User responded:`)
+	turnStart := regexp.MustCompile(`User said:|User responded:|Another user(, [^:]*,)? said:|Another agent session wrote this`)
+	other := func(m UserMessage) string { return userRespondedText([]UserMessage{m}) }
 	for name, out := range map[string]string{
 		"check_messages": composeCheckMessagesResult(nil, msgs),
 		"reply":          userRespondedText(msgs),
+		"teammate":       other(UserMessage{Text: "x", Sender: senderTeammate, From: "Ann: B, said: C"}),
+		"unnamed":        other(UserMessage{Text: "x", Sender: senderTeammate}),
+		"session":        other(UserMessage{Text: "x", Sender: senderSession, FromSession: "b/1"}),
 	} {
 		if !turnStart.MatchString(out) {
 			t.Errorf("%s: no turn-start anchor for the swe-swe stop guard:\n%s", name, out)

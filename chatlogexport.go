@@ -108,6 +108,9 @@ func renderChatBubble(e Event, st *renderState, imageMap map[string]string) stri
 			// such a line instead of losing the turn.
 			fmt.Fprintf(&b, "<small>from %s</small><br>\n", senderMarkup.Replace(e.From))
 		}
+		if e.Sender == senderSession {
+			fmt.Fprintf(&b, "<small>sent by session %s</small><br>\n", senderMarkup.Replace(e.SessionName))
+		}
 		b.WriteString("**USER**\n\n")
 		if body != "" {
 			b.WriteString(blockquoteText(body))
