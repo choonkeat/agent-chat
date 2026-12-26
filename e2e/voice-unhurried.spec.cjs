@@ -1,5 +1,5 @@
 // @ts-check
-// Conversation mode does not rush: a spoken message waits for 5 quiet seconds,
+// Conversation mode does not rush: a spoken message waits for 10 quiet seconds,
 // more words are added to it, and "hold on" waits for "send it".
 //
 // Recognition is faked, so what a real phone's recognition does in a long
@@ -134,7 +134,7 @@ const status = () => page.locator('#spoken-strip .spoken-status');
 const receive = (ev) => page.evaluate((e) => window.activeWs.onmessage({ data: JSON.stringify(e) }), ev);
 const WARN = 587, HELD = 660;
 
-test('a message waits 5 quiet seconds, with a sound before it goes', async ({}, info) => {
+test('a message waits 10 quiet seconds, with a sound after 3', async ({}, info) => {
   await say('Fix the login page');
   await expect(pending()).toHaveText('Fix the login page');
   await quiet(2500);
@@ -143,6 +143,7 @@ test('a message waits 5 quiet seconds, with a sound before it goes', async ({}, 
   expect(await cues()).toEqual([WARN]);
   await expect(status()).toContainText('Sending in');
   await info.attach('sending', { body: await page.screenshot({ path: info.outputPath('sending.png') }), contentType: 'image/png' });
+  await quiet(5000);
   expect(await sent()).toEqual([]);
   await expect.poll(sent, { timeout: 4000 }).toEqual(['Fix the login page']);
   await expect(strip()).toHaveCount(0);
@@ -164,7 +165,7 @@ test('any speech starts the wait again, and its words are added, without the um'
   // The final result with a capital is not speech.
   await say('And the logout page');
   expect(await sent()).toEqual([]);
-  await expect.poll(sent, { timeout: 3500 }).toEqual(['Fix the login page And the logout page']);
+  await expect.poll(sent, { timeout: 9000 }).toEqual(['Fix the login page And the logout page']);
   expect(await cues()).toEqual([WARN, WARN, WARN]);
 });
 
@@ -176,7 +177,8 @@ test('a sound that is no word starts the wait again, but our own sound does not'
   expect(await sent()).toEqual([]);
   expect(await cues()).toEqual([WARN]);
   await page.evaluate(() => { window.spokenDeafUntil = Date.now() + 500; window.mic.onspeechstart(); });
-  await expect.poll(sent, { timeout: 2500 }).toEqual(['Fix the login page']);
+  // Started over, it would take 10 seconds more.
+  await expect.poll(sent, { timeout: 8000 }).toEqual(['Fix the login page']);
 });
 
 test('"hold on" waits for "send it", and neither is in the message', async ({}, info) => {
@@ -185,10 +187,10 @@ test('"hold on" waits for "send it", and neither is in the message', async ({}, 
   await say('Hold on.');
   await expect(status()).toContainText('On hold');
   expect(await cues()).toEqual([HELD]);
-  await quiet(7000);
+  await quiet(11000);
   await info.attach('held', { body: await page.screenshot({ path: info.outputPath('held.png') }), contentType: 'image/png' });
   await say('and write the email and send it to Ann');
-  await quiet(6000);
+  await quiet(11000);
   expect(await sent()).toEqual([]);
   await say('Send it.');
   await expect.poll(sent, { timeout: 2500 }).toEqual(['Fix the login page and write the email and send it to Ann']);
@@ -202,7 +204,7 @@ test('commands inside an ordinary sentence are words', async () => {
   await say('then write the email and send it');
   await quiet(2000);
   expect(await sent()).toEqual([]);
-  await expect.poll(sent, { timeout: 5000 }).toEqual(['Tell them to hold on then write the email and send it']);
+  await expect.poll(sent, { timeout: 10000 }).toEqual(['Tell them to hold on then write the email and send it']);
 });
 
 test('"hold on" right after the words, with no pause, is a hold', async () => {
@@ -214,6 +216,24 @@ test('"hold on" right after the words, with no pause, is a hold', async () => {
   await expect.poll(sent, { timeout: 2500 }).toEqual(['Fix page 5']);
 });
 
+test('"wait" after a pause holds too, and in a sentence is a word', async () => {
+  await say('Do not make them wait');
+  await quiet(1500);
+  await expect(status()).not.toContainText('On hold');
+  await say('Wait.');
+  await expect(status()).toContainText('On hold');
+  await expect(pending()).toHaveText('Do not make them wait');
+  await quiet(11000);
+  expect(await sent()).toEqual([]);
+  await say('send it');
+  await expect.poll(sent, { timeout: 2500 }).toEqual(['Do not make them wait']);
+  // Before any words too, and then it does not interrupt the agent.
+  await listening();
+  await say('wait a minute');
+  await expect(status()).toContainText('On hold');
+  expect((await sent()).length).toBe(1);
+});
+
 test('"send it" sends without the wait, and alone it is an answer', async () => {
   await say('Fix the login page');
   await quiet(1500);
@@ -221,7 +241,7 @@ test('"send it" sends without the wait, and alone it is an answer', async () => 
   await expect.poll(sent, { timeout: 2500 }).toEqual(['Fix the login page']);
   await listening();
   await say('Send it');
-  await expect.poll(sent, { timeout: 7000 }).toEqual(['Fix the login page', 'Send it']);
+  await expect.poll(sent, { timeout: 12000 }).toEqual(['Fix the login page', 'Send it']);
 });
 
 test('recognition that keeps stopping loses nothing and sends nothing early', async () => {
@@ -255,7 +275,7 @@ test('time without a mic is not quiet, and a dead mic leaves the words in the bo
   test.setTimeout(90000);
   await say('Fix the login page');
   await page.evaluate(() => { window.broken = true; const m = window.mic; window.mic = null; m.end('audio-capture'); });
-  await quiet(6000);
+  await quiet(11000);
   expect(await sent()).toEqual([]);
   await expect(pending()).toHaveText('Fix the login page');
   await expect(page.locator('#btn-voice')).toHaveAttribute('data-mode', 'off', { timeout: 30000 });
@@ -272,7 +292,7 @@ test('"stop stop stop" ends the mode and sends nothing; "stop" goes at once', as
   await say('stop stop stop');
   await expect(page.locator('#btn-voice')).toHaveAttribute('data-mode', 'off');
   await expect(page.locator('#chat-input')).toHaveValue('Fix the login page');
-  await quiet(5500);
+  await quiet(10500);
   expect(await sent()).toEqual(['stop']);
 });
 

@@ -5769,20 +5769,21 @@ function setupSpeechRecognition() {
 // without speech. Any speech in that time, an "um" too, starts it over. A soft
 // sound comes SEND_WARNING before the end, with time to go on talking.
 //
-//   "hold on"   nothing is sent, however long the silence, until
+//   "hold on"   or "wait": nothing is sent, however long the silence, until
 //   "send it"   sends at once. Without a hold too, if words are waiting.
 //
 // The browser may stop recognition at any time, and on iOS does so in silence.
 // So the words are kept here rather than in the recognition instance, and only
 // time in which the mic is really on counts as quiet: a restart, our own speech
 // or a suspended page cannot send a message early.
-var SEND_AFTER_QUIET = 5000;
-var SEND_WARNING = 2000;
+var SEND_AFTER_QUIET = 10000;
+var SEND_WARNING = 7000; // long: recognition reports words a second or more after they are said
 var COMMAND_PAUSE = 1200; // quiet that sets a command apart from a sentence
 var FILLER_RE = /^(u+m+|u+h+m*|e+r+m*|h+m+)$/i;
-var HOLD_RE = /^(?:(?:ok|okay|please|wait) )*hold on(?: (?:a|one))?(?: (?:sec|second|minute|moment))?$/;
+var HOLD_RE = /^(?:(?:ok|okay|please) )*(?:(?:wait )*hold on|wait(?: wait)*)(?: (?:a|one))?(?: (?:sec|second|minute|moment))?$/;
 var SEND_IT_RE = /^(?:(?:ok|okay|please|now|yes) )*send it(?: (?:now|please))?$/;
 // "Fix the login page, hold on" is a hold; "tell them to hold on" is not.
+// "Wait" ends too many sentences for this, so it needs a pause before it.
 var TRAILING_HOLD_RE = /(\S+) hold on( (?:a|one) (?:sec|second|minute|moment))?$/;
 var HOLD_IN_SENTENCE = { to: 1, and: 1, can: 1, could: 1, should: 1, will: 1, would: 1, must: 1, i: 1, we: 1, you: 1, they: 1 };
 
@@ -5967,7 +5968,7 @@ function spokenStatus() {
   if (spokenHold) return 'On hold. Say \u201csend it\u201d when you are done';
   if (!micLive) return 'Mic is restarting';
   if (warned) return 'Sending in ' + Math.max(1, Math.ceil((SEND_AFTER_QUIET - quietFor) / 1000)) + '\u2026 keep talking to add more';
-  return 'Listening. Say \u201chold on\u201d for more time';
+  return 'Listening. Say \u201cwait\u201d for more time';
 }
 
 function drawSpoken() {
