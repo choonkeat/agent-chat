@@ -348,7 +348,8 @@ const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 const LETTER_COLORS = ['#0f766e', '#2f6f3e', '#b45309', '#be185d', '#7c3aed', '#475569'];
 
 // The name above the first of a run of turns, a round icon by the last. The log
-// keeps names only, so a person's icon is the name's first letter.
+// keeps names only, so a person's icon is the name's first letter. Another agent
+// session has a robot, and "(session)" after its name.
 function addSpeaker(bubble, turn, agentBin, first, last) {
   const isAgent = turn.role === 'agent';
   const known = isAgent && typeof AGENT_LOGOS !== 'undefined' && AGENT_LOGOS[agentBin];
@@ -358,6 +359,16 @@ function addSpeaker(bubble, turn, agentBin, first, last) {
     const el = document.createElement('div');
     el.className = 'from-name';
     el.textContent = el.title = name;
+    if (turn.session) {
+      const [who, mark] = [name, ' (session)'].map(text => {
+        const span = document.createElement('span');
+        span.textContent = text;
+        return span;
+      });
+      el.replaceChildren(who, mark);
+      el.title += ' (session)';
+      el.classList.add('session');
+    }
     bubble.classList.add('named');
     bubble.appendChild(el);
   }
@@ -371,6 +382,9 @@ function addSpeaker(bubble, turn, agentBin, first, last) {
     img.alt = '';
     img.src = known.logo;
     el.appendChild(img);
+  } else if (turn.session) {
+    el.classList.add('emoji');
+    el.textContent = '\u{1F916}';
   } else {
     let h = 0;
     for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0;
@@ -467,9 +481,9 @@ async function loadChat(mdPath, container) {
       rebaseRelativeURLs(pre, mdPath);
       container.appendChild(pre);
     }
-    // Names and icons only where the log has names. All people are on the right:
+    // Names and icons only where the log has names or another agent session. All people are on the right:
     // a saved log does not know which of them is reading.
-    const shared = turns.some(t => t.from);
+    const shared = turns.some(t => t.from || t.session);
     container.classList.toggle('shared', shared);
     const agent = ((preamble.match(/<!--[\s\S]*?^agent: (.+)$[\s\S]*?-->/m) || [])[1] || '').trim();
     const speaker = t => JSON.stringify([t.role, t.from, t.session]);
@@ -493,10 +507,10 @@ async function loadChat(mdPath, container) {
       rebaseRelativeURLs(bubble, mdPath);
       addBubbleMenu(bubble, turn.body);
       if (turn.session) bubble.classList.add('mate');
-      if (shared || turn.session) {
+      if (shared) {
         addSpeaker(bubble, turn, agent,
           !i || speaker(turns[i - 1]) !== speaker(turn),
-          shared && (i === turns.length - 1 || speaker(turns[i + 1]) !== speaker(turn)));
+          i === turns.length - 1 || speaker(turns[i + 1]) !== speaker(turn));
       }
       container.appendChild(bubble);
       if (turn.replies && turn.replies.length) {

@@ -6383,7 +6383,8 @@ var SHARED_EXPORT_CSS = '.chat.shared{padding:0 36px;}'
   + '.shared .bubble.run-first:not(.named){margin-top:0.7rem;}'
   + '.bubble.user.mate{align-self:flex-start;background:#1e3a5f;color:#e0edff;border-bottom-right-radius:12px;border-bottom-left-radius:3px;}'
   + '.bubble.user.mate .bubble-menu-btn{left:auto;right:-32px;}'
-  + '.from-name{position:absolute;left:12px;bottom:100%;padding-bottom:3px;white-space:nowrap;color:#999;font-size:0.72rem;line-height:1.4;}'
+  + '.from-name{position:absolute;left:12px;bottom:100%;max-width:min(60vw,640px);padding-bottom:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#999;font-size:0.72rem;line-height:1.4;}'
+  + '.from-name.session{display:flex;white-space:pre;}.from-name.session>:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;}.from-name.session>:last-child{flex:none;}'
   + '.avatar{position:absolute;bottom:0;left:-36px;width:28px;height:28px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;}'
   + '.bubble.user:not(.mate)>.avatar{left:auto;right:-36px;}'
   + '.avatar img{width:100%;height:100%;object-fit:cover;}.avatar.logo{background:#fff;}.avatar.logo img{width:17px;height:17px;object-fit:contain;}'
@@ -6501,7 +6502,7 @@ async function buildExportHtml(opts) {
     + '#copy-toast{position:fixed;left:50%;bottom:32px;transform:translate(-50%,8px);padding:0.45rem 0.9rem;border-radius:16px;background:#16213e;border:1px solid rgba(255,255,255,0.12);color:#e0e0e0;font-size:0.8rem;box-shadow:0 8px 24px rgba(0,0,0,0.5);opacity:0;pointer-events:none;transition:opacity 0.15s,transform 0.15s;z-index:1100;}'
     + '#copy-toast.show{opacity:1;transform:translate(-50%,0);}'
     + '#copy-toast.failed{color:#fca5a5;border-color:#fca5a5;}'
-    + '</style></head><body><div class="chat' + (sharedChat ? ' shared' : '') + '">'
+    + '</style></head><body><div class="chat' + (sharedChat || hasSessionMessage ? ' shared' : '') + '">'
     + items.join('\n')
     + '</div><script>'
     + '(function(){'
@@ -7256,11 +7257,12 @@ if (starterMode) {
 
 // --- People in a shared chat ---
 //
-// Once a teammate's machine has joined (profile.go), the chat shows who is who:
+// Once a teammate's machine has joined (profile.go), or another agent session
+// has written a message, the chat shows who is who:
 // your messages on the right, everyone else's and the agent's on the left, the
 // name above the first of a run of messages and a round icon by the last. A
-// chat nobody else is in looks as it always did, except that a message another
-// agent session wrote is on the left, under that session's name.
+// chat nobody else is in looks as it always did. "Ann is typing" needs a
+// teammate: with only another session there is nobody to type.
 //
 // Name, icon and side are put on the plain bubbles afterwards by
 // arrangePeople(), which runs after every change to the message list.
@@ -7344,6 +7346,7 @@ function signBubble(bubble, event) {
     bubble.dataset.session = event.session_name || event.from_session || 'Another session';
     bubble.dataset.fromSession = event.from_session || '';
     hasSessionMessage = true;
+    messages.classList.add('shared');
     arrangePeople();
   }
   if (event.from) setSharedChat();
@@ -7358,7 +7361,7 @@ function speakerOf(bubble) {
   var session = bubble.dataset.session;
   if (session) {
     var address = bubble.dataset.fromSession;
-    return { key: JSON.stringify(['session', address, session]), side: 'mate', name: session, initial: session, icon: '', id: address || session, session: true };
+    return { key: JSON.stringify(['session', address, session]), side: 'mate', name: session, icon: '', id: address || session, session: true };
   }
   var id = bubble.dataset.fromId;
   var from = bubble.dataset.from;
@@ -7408,7 +7411,7 @@ function drawAvatar(who) {
     el.appendChild(img);
     // Aider's logo fills its square; the others are drawn on white.
     if (who.agent) el.classList.add(/^data:image\/svg/.test(picture) ? 'logo' : 'photo');
-  } else if (who.agent) {
+  } else if (who.agent || who.session) {
     el.classList.add('emoji');
     el.textContent = '\ud83e\udd16';
   } else if (who.icon && who.icon.charAt(0) !== '#') {
@@ -7419,6 +7422,18 @@ function drawAvatar(who) {
     el.textContent = (Array.from(who.initial || '')[0] || '?').toUpperCase();
   }
   return el;
+}
+
+/** "Fix login" -> "Fix login (session)". The mark is a box of its own, so a long
+    name is cut short before it and never hides it. */
+function markSessionName(el) {
+  var name = document.createElement('span');
+  name.textContent = el.textContent;
+  var mark = document.createElement('span');
+  mark.textContent = ' (session)';
+  el.replaceChildren(name, mark);
+  el.title += ' (session)';
+  el.classList.add('session');
 }
 
 /** Put names, icons and sides on the bubbles. Cheap to repeat: a bubble whose
@@ -7434,11 +7449,11 @@ function arrangePeople() {
   }
   var changed = false;
   bubbles.forEach(function (b, i) {
-    if (!b || !(sharedChat || b.who.session)) return;
+    if (!b) return;
     var prev = bubbles[i - 1], next = bubbles[i + 1];
     var first = !prev || prev.who.key !== b.who.key;
     var last = !next || next.who.key !== b.who.key;
-    var look = JSON.stringify([b.who, first, last, sharedChat]);
+    var look = JSON.stringify([b.who, first, last]);
     if (b.el._look === look) return;
     b.el._look = look;
     changed = true;
@@ -7453,10 +7468,13 @@ function arrangePeople() {
       var name = document.createElement('div');
       name.className = 'from-name';
       name.textContent = name.title = b.who.name;
+      if (b.who.session) markSessionName(name);
       b.el.insertBefore(name, b.el.firstChild);
     }
     b.el.classList.toggle('named', first && !!b.who.name);
-    if (last && sharedChat) b.el.appendChild(drawAvatar(b.who));
+    // Alone and without a profile, there is nothing to draw for you but a "?".
+    var blank = !sharedChat && b.who.side === 'mine' && !b.who.icon && !b.who.initial;
+    if (last && !blank) b.el.appendChild(drawAvatar(b.who));
   });
   if (changed) scrollToBottom(false);
 }
