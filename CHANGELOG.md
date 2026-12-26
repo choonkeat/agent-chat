@@ -2,6 +2,17 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [0.30.0] — 2026-12-26
+
+### Changes
+- **The mic icon is now a conversation icon with two choices**: Conversation
+  mode (voice mode as before) and Speak messages aloud.
+- **Speak messages aloud**: keep typing and hear the replies, with the mic off.
+  It skips code, tables and web addresses. Typing or tapping the chat stops the
+  speech, and the agent keeps working.
+- **"Ann joined" and "Ann left"** appear in a shared chat and in its saved log.
+  "Left" shows after 5 minutes without a connection.
+
 ## [0.29.0] — 2026-12-26
 
 ### Changes
