@@ -2,7 +2,7 @@
 
 All notable changes to agent-chat are documented in this file.
 
-## [0.28.0] — unreleased
+## [0.28.0] — 2026-12-26
 
 ### Changes
 - **A shared swe-swe chat shows who is who**: teammates on the left, each with
