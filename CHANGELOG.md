@@ -2,6 +2,13 @@
 
 All notable changes to agent-chat are documented in this file.
 
+## [Unreleased]
+
+### Changes
+- **Come back to a chat and it reads the newest message you missed there**, once,
+  with Speak messages aloud on. Older ones are skipped. A chat you have not
+  tapped yet reads it after your first tap.
+
 ## [0.32.0] — 2026-12-26
 
 ### Changes

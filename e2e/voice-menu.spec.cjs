@@ -320,6 +320,9 @@ test('speaking is one setting for every session, and the one looked at last spea
   // The browser is asked inside the tap, with nothing to hear.
   expect(await second.evaluate(() => window.said)).toMatchObject([{ text: ' ', inTap: true }]);
   await second.evaluate(() => window.endSpeech());
+  // Then what came before the tap is read.
+  await expect.poll(b.said).toEqual(['Before the tap.']);
+  await second.evaluate(() => { window.endSpeech(); window.said = []; });
 
   // Both get a message: only the one looked at last speaks.
   await a.reply('From the first');
@@ -328,8 +331,12 @@ test('speaking is one setting for every session, and the one looked at last spea
   expect(await a.said()).toEqual([]);
   expect(await b.said()).toEqual(['From the second.']);
 
-  // Going back to the first quiets the second, mid-message.
+  // Going back to the first quiets the second, mid-message, and reads what
+  // was missed there. The tap that brings the user back does not stop it.
   await a.look();
+  await expect.poll(a.said).toEqual(['From the first.']);
+  await expect(page.locator('#btn-voice')).toHaveClass(/speaking/);
+  await page.evaluate(() => { window.endSpeech(); window.said = []; });
   await expect(second.locator('#btn-voice')).not.toHaveClass(/speaking/, { timeout: 5000 });
   await a.reply('First again');
   await b.reply('Not heard');
@@ -350,6 +357,113 @@ test('speaking is one setting for every session, and the one looked at last spea
   await gotoRetry(second, at(4003));
   await second.waitForTimeout(500);
   expect(await b.mode()).toBe('off');
+});
+
+test.describe('coming back to a chat', () => {
+  // Another session's page takes over the speaking, as a look at it does.
+  const leave = () => page.evaluate(() => window.writeSettingCookie('agent-chat-aloud-page', 'another-page'));
+  const comeBack = () => page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+  const wait = () => page.waitForTimeout(1600);
+
+  test('reads only the newest message missed there, once', async () => {
+    await speakAloud();
+    await leave();
+    await reply('Old');
+    await reply('Newest');
+    await receive({ type: 'agentMessage', text: 'A notice from the server', ts: Date.now() });
+    await wait();
+    expect(await said()).toEqual([]);
+    await comeBack();
+    await wait();
+    expect(await said()).toEqual(['Newest.']);
+    await page.evaluate(() => window.endSpeech());
+    await leave();
+    await comeBack();
+    await wait();
+    expect(await said()).toEqual(['Newest.']);
+  });
+
+  test('a message heard before leaving is not read again, one still waiting is', async () => {
+    await speakAloud();
+    await reply('Being read');
+    await page.waitForTimeout(300);
+    await leave();
+    await wait();
+    await comeBack();
+    await wait();
+    expect(await said()).toEqual(['Being read.']);
+
+    await reply('Read next');
+    await reply('Waiting one');
+    await reply('Waiting two');
+    await page.waitForTimeout(300);
+    await leave();
+    await wait();
+    await comeBack();
+    await wait();
+    expect(await said()).toEqual(['Being read.', 'Read next.', 'Waiting two.']);
+  });
+
+  test('a glance keeps it, typing drops it, and a tap stops it', async () => {
+    await speakAloud();
+    await leave();
+    await reply('Kept');
+    await comeBack();
+    await leave();
+    await wait();
+    expect(await said()).toEqual([]);
+    await comeBack();
+    await wait();
+    expect(await said()).toEqual(['Kept.']);
+    await page.locator('#messages .bubble.agent').last().click();
+    await expect(page.locator('#btn-voice')).not.toHaveClass(/speaking/);
+
+    await leave();
+    await reply('Dropped');
+    await page.locator('#chat-input').pressSequentially('h');
+    await wait();
+    expect(await said()).toEqual(['Kept.']);
+  });
+
+  test('a message missed while disconnected waits too, and old history does not', async () => {
+    await speakAloud();
+    await leave();
+    await receive({ type: 'connected' });
+    await reply('Missed one');
+    await reply('Missed two');
+    await receive({ type: 'historyEnd' });
+    await wait();
+    expect(await said()).toEqual([]);
+    await comeBack();
+    await wait();
+    expect(await said()).toEqual(['Missed two.']);
+
+    // The first history of a page is what the chat was, not what was missed.
+    await page.evaluate(() => { window.said = []; window.historyLoaded = false; });
+    await receive({ type: 'connected' });
+    await reply('From yesterday');
+    await receive({ type: 'historyEnd' });
+    await comeBack();
+    await wait();
+    expect(await said()).toEqual([]);
+  });
+
+  test('the same chat in two tabs: heard in one is not read in the other', async () => {
+    await speakAloud();
+    const second = await context.newPage();
+    await gotoRetry(second, server.url);
+    await expect(second.locator('#chat-input')).toBeEnabled();
+    await second.waitForTimeout(500);
+    const ev = { type: 'agentMessage', text: 'Heard once', ts: Date.now(), quick_replies: ['OK'] };
+    await second.locator('#messages').click({ position: { x: 5, y: 5 } });
+    await second.evaluate(() => { window.endSpeech(); window.said = []; });
+    for (const p of [page, second]) await p.evaluate((e) => window.activeWs.onmessage({ data: JSON.stringify(e) }), ev);
+    await second.waitForTimeout(300);
+    expect(await second.evaluate(() => window.said.map((s) => s.text))).toEqual(['Heard once.']);
+    await comeBack();
+    await wait();
+    expect(await said()).toEqual([]);
+  });
 });
 
 test('Conversation mode is of one session, and leaves speaking on for the others', async () => {

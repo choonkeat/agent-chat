@@ -318,3 +318,43 @@ test('a phone that repeats its results does not double the words', async () => {
   expect(await joined(['one', 'fix the login', 'fix the login page'])).toBe('one fix the login page');
   expect(await joined(['no', ' no', ' try again'])).toBe('no no try again');
 });
+
+test('a missed message is not read over a spoken one, nor heard by the mic', async () => {
+  const missed = (text) => receive({ type: 'agentMessage', text, ts: Date.now(), quick_replies: ['OK'] });
+  const said = () => page.evaluate(() => window.said);
+  await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Stop conversation mode' }).click();
+  await page.locator('#btn-voice').click();
+  await page.getByRole('button', { name: 'Speak messages aloud' }).click();
+  await page.evaluate(() => {
+    window.endSpeech();
+    window.said = [];
+    window.writeSettingCookie('agent-chat-aloud-page', 'another-page');
+  });
+  await missed('Missed before talking');
+
+  // Back, and straight into Conversation mode, before the reading has begun.
+  expect(await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    const waiting = !!window.aloudUnreadTimer && !!window.aloudUnread;
+    document.getElementById('btn-voice').click();
+    document.querySelector('#voice-menu [data-action="conversation"]').click();
+    return waiting;
+  })).toBe(true);
+  await listening();
+  await say('fix the login page');
+
+  // One more comes while the user is away in the middle of the message.
+  await page.evaluate(() => window.writeSettingCookie('agent-chat-aloud-page', 'another-page'));
+  await missed('Missed while talking');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await quiet(1600);
+  expect((await said()).filter((t) => t !== 'Ready')).toEqual([]);
+  await expect(pending()).toHaveText('fix the login page');
+  expect(await page.evaluate(() => !!window.mic)).toBe(true);
+
+  await say('send it');
+  await expect.poll(sent).toEqual(['fix the login page']);
+  await quiet(1600);
+  expect((await said()).filter((t) => t !== 'Ready')).toEqual([]);
+});

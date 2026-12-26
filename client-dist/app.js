@@ -300,6 +300,9 @@ var aloudMode = false;   // "Speak messages aloud": messages are read out, mic o
 var aloudAllowed = false; // this page was tapped, so the browser lets it speak
 var aloudQueue = [];     // replies that arrived while another was being read
 var aloudMissed = null;  // last reply seen while a reconnect streams history
+var aloudUnread = null;  // newest message this page could not read: read when the user comes back
+var aloudUnreadTimer = null;
+var historyLoaded = false; // the first history is in: what streams after a reconnect was missed
 var isListening = false;
 var micRetryCount = 0;
 var micRetryMax = 5;
@@ -6264,9 +6267,11 @@ btnVoice.addEventListener('click', function() {
 // On or off is one setting for every session, kept in a cookie. Sessions are
 // different origins, so no event tells one page what another did: each looks at
 // the cookies every second and before it reads. Of the pages open, only the one
-// the user looked at last speaks, also while it is in the background.
+// the user looked at last speaks, also while it is in the background. The others
+// remember their newest message, and read it when the user comes back to them.
 var ALOUD_COOKIE = 'agent-chat-aloud';
 var ALOUD_PAGE_COOKIE = 'agent-chat-aloud-page';
+var ALOUD_HEARD_KEY = 'agent-chat-aloud-heard'; // when the newest message read was sent
 var aloudPageId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 /** Follow the shared setting. No cookie (privacy mode) leaves this page as it is. */
@@ -6280,6 +6285,7 @@ function syncAloud() {
     aloudMode = true;
     aloudQueue = [];
     aloudMissed = null;
+    aloudUnread = null;
     showVoiceMode('aloud');
   } else if (want === '0' && aloudMode) {
     leaveAloudMode();
@@ -6296,6 +6302,39 @@ function lookedAt() {
   if (starterMode) return;
   if (getCookie(ALOUD_PAGE_COOKIE) !== aloudPageId) writeSettingCookie(ALOUD_PAGE_COOKIE, aloudPageId);
   syncAloud();
+  readUnreadSoon();
+}
+
+/** The user came back: read the newest message missed here. The wait gives the
+    page that was speaking its second to go quiet, and lets the tap that brought
+    the user here pass, as a tap stops the speech. Gone again by then: it stays. */
+function readUnreadSoon() {
+  if (!aloudUnread || aloudUnreadTimer) return;
+  aloudUnreadTimer = setTimeout(function() {
+    aloudUnreadTimer = null;
+    if (!aloudUnread || !mayReadAloud()) return;
+    var reply = aloudUnread;
+    aloudUnread = null;
+    if (!wasHeard(reply)) hear(reply);
+  }, 1100);
+}
+
+/** Leaving with messages still waiting to be read: the newest is unread. */
+function keepUnread() {
+  if (aloudQueue.length > 0 && !aloudUnread) aloudUnread = aloudQueue[aloudQueue.length - 1];
+  aloudQueue = [];
+}
+
+// The same chat may be open in two tabs, and a restarted server sends its
+// history again. localStorage is shared by the tabs of one session only.
+function markHeard(reply) {
+  try {
+    if (reply.ts && !wasHeard(reply)) localStorage.setItem(ALOUD_HEARD_KEY, String(reply.ts));
+  } catch (e) {}
+}
+
+function wasHeard(reply) {
+  try { return !!reply.ts && reply.ts <= Number(localStorage.getItem(ALOUD_HEARD_KEY)); } catch (e) { return false; }
 }
 
 function mayReadAloud() {
@@ -6312,6 +6351,7 @@ function allowAloud() {
   var silence = new SpeechSynthesisUtterance(' ');
   silence.volume = 0;
   speechSynthesis.speak(silence);
+  readUnreadSoon();
 }
 
 function enableAloudMode() {
@@ -6326,6 +6366,7 @@ function enableAloudMode() {
   aloudAllowed = true;
   aloudQueue = [];
   aloudMissed = null;
+  aloudUnread = null;
   showVoiceMode('aloud');
   // Speaking inside the tap is what lets iOS speak later replies without one.
   // It also tells the user that sound works.
@@ -6355,12 +6396,14 @@ function leaveAloudMode() {
   aloudQueue = [];
   if (stopSpeech) stopSpeech();
   aloudMissed = null;
+  aloudUnread = null;
   ttsUnlocked = false;
   showVoiceMode('off');
 }
 
 // Quiet now. The mode stays on, so the next reply is read.
 function hushAloud() {
+  aloudQueue.forEach(markHeard);
   aloudQueue = [];
   if (stopSpeech) stopSpeech();
   else if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
@@ -6371,6 +6414,8 @@ function hushAloud() {
 // sends no click for plain text when only document or body listens.
 function hushOnUse(e) {
   if (aloudMode && isSpeaking && !btnVoice.contains(e.target)) hushAloud();
+  // Typing before the missed message has begun: do not start it.
+  if (e.type === 'input' && aloudUnreadTimer) aloudUnread = null;
 }
 chatEl.addEventListener('click', hushOnUse, true);
 chatInput.addEventListener('input', hushOnUse);
@@ -6387,7 +6432,7 @@ document.addEventListener('visibilitychange', function() {
 setInterval(function() {
   syncAloud();
   if (aloudMode && isSpeaking && !isAloudPage()) {
-    aloudQueue = [];
+    keepUnread();
     if (stopSpeech) stopSpeech();
   }
   if (isSpeaking) screenUsedAt = Date.now();
@@ -6441,27 +6486,35 @@ document.addEventListener('visibilitychange', function() {
 var SPOKEN_TOOLS = { send_message: 1, send_verbal_reply: 1, send_progress: 1, send_verbal_progress: 1 };
 function hearReply(data) {
   screenUsedAt = Date.now();
-  if (!mayReadAloud()) return;
   if (!(data.quick_replies && data.quick_replies.length > 0) && !SPOKEN_TOOLS[data.agent_tool_name]) return;
-  hear({ text: data.text || '', filePaths: data.file_paths });
+  hear({ text: data.text || '', filePaths: data.file_paths, ts: data.ts });
 }
 
 /** Somebody else's message in this chat, read with their name first. */
-function hearOthers(bubble, text, filePaths) {
+function hearOthers(bubble, text, filePaths, sentAt) {
   screenUsedAt = Date.now();
-  if (!bubble || !mayReadAloud()) return;
+  if (!bubble) return;
   var who = speakerOf(bubble);
-  if (who.side === 'mate') hear({ text: text, filePaths: filePaths, from: who.name || 'Someone' });
+  if (who.side === 'mate') hear({ text: text, filePaths: filePaths, from: who.name || 'Someone', ts: sentAt });
 }
 
 function hear(reply) {
   // A reconnect streams what was missed (a locked iPad): read only the last.
-  if (historyStreaming) { aloudMissed = reply; return; }
+  if (historyStreaming) {
+    if (historyLoaded) aloudMissed = reply;
+    return;
+  }
+  var may = mayReadAloud();
+  if (!aloudMode) return;
+  // Only the newest is kept, and one read right away leaves nothing older to read.
+  aloudUnread = may ? null : reply;
+  if (!may) return;
   if (isSpeaking) aloudQueue.push(reply);
   else speakReply(reply);
 }
 
 function speakReply(reply) {
+  markHeard(reply);
   var words = spokenText(reply.text, reply.filePaths);
   if (reply.text && !words) words = 'The message has only code, tables or links.';
   if (words && reply.from) words = reply.from + ' says: ' + words;
@@ -6470,7 +6523,9 @@ function speakReply(reply) {
 }
 
 function readNextAloud() {
-  if (aloudQueue.length > 0 && mayReadAloud()) speakReply(aloudQueue.shift());
+  if (aloudQueue.length === 0) return;
+  if (mayReadAloud()) speakReply(aloudQueue.shift());
+  else keepUnread();
 }
 
 var UNSPOKEN_TAGS = { PRE: 1, TABLE: 1, SVG: 1, IMG: 1, VIDEO: 1, AUDIO: 1, BUTTON: 1, STYLE: 1, SCRIPT: 1 };
@@ -6822,6 +6877,7 @@ function connect() {
 
       case 'historyEnd':
         historyStreaming = false;
+        historyLoaded = true;
         // busySince is deliberately left alone. A run already in flight when
         // this browser connected began at the timestamp showLoading read out of
         // the replayed history, and that is the wait the user is sitting
@@ -6838,7 +6894,7 @@ function connect() {
           }
         }
         connectQuickReplies = null;
-        if (aloudMode && aloudMissed) hear(aloudMissed);
+        if (aloudMissed && !wasHeard(aloudMissed)) hear(aloudMissed);
         aloudMissed = null;
         break;
 
@@ -6907,7 +6963,7 @@ function connect() {
           if (!adoptUnsentBubble(displayText, data)) {
             var drawn = addBubble(displayText, 'user', data.files, isVoiceMsg ? 'voice' : null, data.ts, data.id, undefined, undefined, data.file_paths);
             signBubble(drawn, data);
-            hearOthers(drawn, displayText, data.file_paths);
+            hearOthers(drawn, displayText, data.file_paths, data.ts);
           }
         }
         // Unlock the box now that our message is confirmed. Never empty it:
