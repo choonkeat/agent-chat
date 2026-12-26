@@ -294,6 +294,7 @@ var voiceRecognition = null;
 var selectedVoice = null;
 var speechRate = 1;
 var isSpeaking = false;
+var speakingNow = null;  // the utterance being read: Safari may drop one that nothing refers to, and its end event with it
 var stopSpeech = null;   // silences the running speakText for good and returns its onDone, uncalled; set while it runs
 var aloudMode = false;   // "Speak messages aloud": messages are read out, mic off
 var aloudAllowed = false; // this page was tapped, so the browser lets it speak
@@ -5498,23 +5499,25 @@ function speakText(text, onDone) {
   // generous length-based budget the old fixed watchdog used.
   function armWatchdog(chunk, onStall) {
     if (ttsSafetyTimer) clearTimeout(ttsSafetyTimer);
-    ttsSafetyTimer = setTimeout(onStall, Math.max(15000, chunk.length * 100 / speechRate));
+    ttsSafetyTimer = setTimeout(onStall, Math.max(15000, chunk.length * 150 / speechRate));
   }
 
-  function speakChunk(index, isRetry) {
+  function speakChunk(index, isRetry, from) {
     if (done) return;
     if (index >= chunks.length) {
       finish('all-chunks-done');
       return;
     }
-    var chunk = chunks[index];
+    var chunk = chunks[index].slice(from || 0);
     var settled = false; // this attempt ended or failed: ignore its late events
-    var utterance = new SpeechSynthesisUtterance(chunk);
+    var started = false;
+    var reached = 0; // the last word begun, where the browser reports words
+    var utterance = speakingNow = new SpeechSynthesisUtterance(chunk);
     if (selectedVoice) utterance.voice = selectedVoice;
     utterance.rate = speechRate;
 
-    // One more try, from this chunk and not from the start. A second failure
-    // gives up on this text, so that the next message is still read.
+    // One more try, from the word it reached, or else from this chunk. A second
+    // failure gives up on this text, so that the next message is still read.
     function fail(reason, stalled) {
       if (done || settled) return;
       settled = true;
@@ -5523,7 +5526,7 @@ function speakText(text, onDone) {
       speechSynthesis.cancel();
       if (!isRetry) {
         // The pause is for Safari, as below.
-        setTimeout(function() { speakChunk(index, true); }, 300);
+        setTimeout(function() { speakChunk(index, true, (from || 0) + reached); }, 300);
         return;
       }
       var note = 'Could not finish reading this message aloud.';
@@ -5534,11 +5537,19 @@ function speakText(text, onDone) {
       addSystemBubble(note);
       finish(reason);
     }
-    function onStall() { fail('no progress', true); }
+    function onStall() {
+      // Silent and nothing waiting: it was read, only the end event got lost.
+      // Trying again would read it twice.
+      if (started && !speechSynthesis.speaking && !speechSynthesis.pending) utterance.onend();
+      else fail('no progress', true);
+    }
 
     // (A) Each word boundary proves progress — re-arm the idle watchdog.
-    utterance.onboundary = function() {
+    utterance.onstart = function() { started = true; };
+    utterance.onboundary = function(e) {
       if (done || settled) return;
+      started = true;
+      if (e && e.charIndex > reached) reached = e.charIndex;
       armWatchdog(chunk, onStall);
     };
     utterance.onend = function() {
@@ -6149,12 +6160,57 @@ setInterval(function() {
     aloudQueue = [];
     if (stopSpeech) stopSpeech();
   }
+  if (isSpeaking) screenUsedAt = Date.now();
+  syncScreenLock();
 }, 1000);
+
+// --- Keep the screen on ---
+// A phone that turns its screen off suspends the page, and the speech with it.
+// So while a voice mode is on, ask it not to. Phones and tablets only: a
+// desktop goes on speaking, and its display may sleep as always. Inside swe-swe
+// the iframe needs allow="screen-wake-lock"; without it the request is refused
+// and all is as before.
+var SCREEN_ON_FOR = 30 * 60 * 1000; // since the last message, tap or speech, for the battery
+var screenUsedAt = Date.now();
+var screenLock = null;
+var screenLockAsked = false; // waiting for the answer, or refused: not asked again until a tap
+
+function syncScreenLock() {
+  var want = !!navigator.wakeLock && matchMedia('(pointer: coarse)').matches
+    && (voiceMode || (aloudMode && aloudAllowed))
+    && document.visibilityState === 'visible' && Date.now() - screenUsedAt < SCREEN_ON_FOR;
+  if (!want) {
+    if (screenLock) screenLock.release();
+    screenLock = null;
+    return;
+  }
+  if (screenLock || screenLockAsked) return;
+  screenLockAsked = true;
+  navigator.wakeLock.request('screen').then(function(lock) {
+    screenLockAsked = false;
+    screenLock = lock;
+    // The browser takes it back by itself, e.g. when the page is hidden.
+    lock.addEventListener('release', function() { if (screenLock === lock) screenLock = null; });
+    syncScreenLock(); // the mode may be off by now
+  }).catch(function(e) { console.log('[' + ts() + '] Screen stays on: refused, ' + e.message); });
+}
+
+function screenUsed() {
+  screenUsedAt = Date.now();
+  if (!screenLock) screenLockAsked = false;
+}
+chatEl.addEventListener('click', screenUsed, true);
+document.addEventListener('keydown', screenUsed, true);
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') screenUsed();
+  syncScreenLock();
+});
 
 // Everything the agent says is read, replies and progress updates alike, in
 // order. Notices from the server itself carry no tool name and stay silent.
 var SPOKEN_TOOLS = { send_message: 1, send_verbal_reply: 1, send_progress: 1, send_verbal_progress: 1 };
 function hearReply(data) {
+  screenUsedAt = Date.now();
   if (!mayReadAloud()) return;
   if (!(data.quick_replies && data.quick_replies.length > 0) && !SPOKEN_TOOLS[data.agent_tool_name]) return;
   hear({ text: data.text || '', filePaths: data.file_paths });
@@ -6162,6 +6218,7 @@ function hearReply(data) {
 
 /** Somebody else's message in this chat, read with their name first. */
 function hearOthers(bubble, text, filePaths) {
+  screenUsedAt = Date.now();
   if (!bubble || !mayReadAloud()) return;
   var who = speakerOf(bubble);
   if (who.side === 'mate') hear({ text: text, filePaths: filePaths, from: who.name || 'Someone' });

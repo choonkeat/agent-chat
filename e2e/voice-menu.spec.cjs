@@ -448,6 +448,69 @@ test('speech that freezes is tried again', async () => {
   expect(await said()).toEqual(['Frozen.', 'Frozen.']);
 });
 
+test('a lost end event is not a freeze: nothing is read twice', async () => {
+  await speakAloud();
+  await reply('Read once');
+  await reply('Then this');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.speechSynthesis.speaking = false; }); // silent, and no event
+  await page.waitForTimeout(15500);
+  expect(await said()).toEqual(['Read once.', 'Then this.']);
+  await expect(page.locator('#messages')).not.toContainText(NOTE);
+});
+
+test('where the browser reports words, the second try goes on from the last one', async () => {
+  await speakAloud();
+  await reply('One two three four');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.speakingNow.onboundary({ charIndex: 4 }); window.speakingNow.onboundary({ charIndex: 8 }); window.failSpeech(); });
+  await page.waitForTimeout(500);
+  expect(await said()).toEqual(['One two three four.', 'three four.']);
+});
+
+for (const touch of [true, false]) {
+  test(`speaking keeps the screen on: ${touch ? 'phones and tablets' : 'not on a desktop'}`, async () => {
+    await page.evaluate((coarse) => {
+      const w = /** @type {any} */ (window);
+      w.locks = []; w.refuse = false;
+      Object.defineProperty(navigator, 'wakeLock', { value: { request: () => {
+        w.asked = (w.asked || 0) + 1;
+        if (w.refuse) return Promise.reject(new Error('NotAllowedError'));
+        const lock = new EventTarget();
+        /** @type {any} */ (lock).release = () => { w.locks = w.locks.filter((l) => l !== lock); lock.dispatchEvent(new Event('release')); return Promise.resolve(); };
+        w.locks.push(lock);
+        return Promise.resolve(lock);
+      } } });
+      const mm = w.matchMedia.bind(w);
+      w.matchMedia = (q) => (q === '(pointer: coarse)' ? { matches: coarse } : mm(q));
+    }, touch);
+    const held = () => page.evaluate(() => window.locks.length);
+    await page.waitForTimeout(1200);
+    expect(await held()).toBe(0);
+    await speakAloud();
+    await page.waitForTimeout(1200);
+    expect(await held()).toBe(touch ? 1 : 0);
+    if (!touch) { expect(await page.evaluate(() => window.asked)).toBeUndefined(); return; }
+
+    // Half an hour without anything lets the screen sleep; a message holds it.
+    await page.evaluate(() => { window.screenUsedAt -= 31 * 60 * 1000; });
+    await expect.poll(held).toBe(0);
+    await reply('Back again');
+    await expect.poll(held).toBe(1);
+
+    await page.locator('#btn-voice').click();
+    await page.getByRole('button', { name: 'Stop speaking messages' }).click();
+    await expect.poll(held).toBe(0);
+
+    // Refused (an older swe-swe, low battery): asked once, not every second.
+    await page.evaluate(() => { window.refuse = true; window.asked = 0; });
+    await speakAloud();
+    await page.waitForTimeout(2500);
+    expect(await page.evaluate(() => window.asked)).toBe(1);
+    expect(await mode()).toBe('aloud');
+  });
+}
+
 test('stopping the speech is not a failure', async () => {
   await page.evaluate(() => window.cancelLikeChrome());
   await speakAloud();
