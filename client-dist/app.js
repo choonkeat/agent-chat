@@ -3491,6 +3491,7 @@ function drawUnsentBubble(m) {
 /** The server's copy of a message this browser already drew. Returns true when
     an existing bubble was taken over, so the caller draws nothing. */
 function adoptUnsentBubble(displayText, data) {
+  if (data.sender === 'session') return false;
   var m = awaitingEcho[0];
   if (!m || !m.bubble || !m.bubble.isConnected) {
     awaitingEcho.shift();
@@ -6158,7 +6159,7 @@ function connect() {
         // before adoptUnsentBubble takes it off the list. Anything else — a
         // message pushed in by another agent, another tab's, a reconnect's
         // replay — must leave the box alone: it may hold an unsent draft.
-        var waitingForOwn = awaitingEcho.length > 0;
+        var waitingForOwn = awaitingEcho.length > 0 && data.sender !== 'session';
         var ownEcho = waitingForOwn && echoMatches(awaitingEcho[0].displayText, liveView.display);
         freezeCurrentReplies(liveView.cmd ? clearInstruction(data.text) : data.text);
         // Reset scroll flag before addBubble so scrollToBottom succeeds.
@@ -6177,7 +6178,7 @@ function connect() {
         // Unlock the box now that our message is confirmed. Never empty it:
         // handleSend already did, and whatever is there now was typed since
         // (a chip's send does not lock the box) or is a draft.
-        if (chatInput.readOnly && (ownEcho || !waitingForOwn)) {
+        if (chatInput.readOnly && (ownEcho || !awaitingEcho.length)) {
           chatInput.readOnly = false;
           chatInput.classList.remove('sending');
           sendBtn.disabled = false;
@@ -6378,9 +6379,9 @@ function dehrefFileLinks(root) {
 // export's fixed dark colours.
 var SHARED_EXPORT_CSS = '.chat.shared{padding:0 36px;}'
   + '.renamed{align-self:center;color:#999;font-size:0.72rem;padding:0.5rem;text-align:center;overflow-wrap:anywhere;}'
-  + '.shared .bubble.named{margin-top:1.6rem;}'
+  + '.bubble.named{margin-top:1.6rem;}'
   + '.shared .bubble.run-first:not(.named){margin-top:0.7rem;}'
-  + '.shared .bubble.user.mate{align-self:flex-start;background:#1e3a5f;color:#e0edff;border-bottom-right-radius:12px;border-bottom-left-radius:3px;}'
+  + '.bubble.user.mate{align-self:flex-start;background:#1e3a5f;color:#e0edff;border-bottom-right-radius:12px;border-bottom-left-radius:3px;}'
   + '.bubble.user.mate .bubble-menu-btn{left:auto;right:-32px;}'
   + '.from-name{position:absolute;left:12px;bottom:100%;padding-bottom:3px;white-space:nowrap;color:#999;font-size:0.72rem;line-height:1.4;}'
   + '.avatar{position:absolute;bottom:0;left:-36px;width:28px;height:28px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;}'
@@ -6464,7 +6465,7 @@ async function buildExportHtml(opts) {
     + '.bubble.agent{align-self:flex-start;background:#16213e;color:#e0e0e0;border-bottom-left-radius:3px;position:relative;}'
     + '.bubble.user{align-self:flex-end;background:#2563eb;color:#fff;border-bottom-right-radius:3px;position:relative;}'
     + '.bubble.user.voice{background:#7c3aed;}'
-    + (sharedChat ? SHARED_EXPORT_CSS : '')
+    + (sharedChat || hasSessionMessage ? SHARED_EXPORT_CSS : '')
     + '.bubble.agent.voice{background:#1e293b;border-left:3px solid #7c3aed;}'
     + '.bubble.system{align-self:center;color:#666;font-size:0.75rem;position:relative;}'
     + '.system-collapse-counter{align-self:center;color:#666;font-size:0.65rem;padding:0.15rem 0.5rem;opacity:0.5;}'
@@ -7258,12 +7259,14 @@ if (starterMode) {
 // Once a teammate's machine has joined (profile.go), the chat shows who is who:
 // your messages on the right, everyone else's and the agent's on the left, the
 // name above the first of a run of messages and a round icon by the last. A
-// chat nobody else is in looks as it always did.
+// chat nobody else is in looks as it always did, except that a message another
+// agent session wrote is on the left, under that session's name.
 //
 // Name, icon and side are put on the plain bubbles afterwards by
 // arrangePeople(), which runs after every change to the message list.
 
 var sharedChat = false;
+var hasSessionMessage = false;
 var amTeammate = false; // this page is on another machine than the session
 var people = {};        // profile id -> {id, name, icon, machine}, from the server
 var ME_KEY = 'agent-chat-profile';
@@ -7337,6 +7340,12 @@ function signBubble(bubble, event) {
   if (!bubble) return;
   bubble.dataset.from = event.from || '';
   bubble.dataset.fromId = event.from_id || '';
+  if (event.sender === 'session') {
+    bubble.dataset.session = event.session_name || event.from_session || 'Another session';
+    bubble.dataset.fromSession = event.from_session || '';
+    hasSessionMessage = true;
+    arrangePeople();
+  }
   if (event.from) setSharedChat();
 }
 
@@ -7345,6 +7354,11 @@ function speakerOf(bubble) {
   if (!bubble.classList.contains('user')) {
     var known = agentIdentity();
     return { key: 'agent', side: 'agent', name: known.name, logo: known.logo, agent: true };
+  }
+  var session = bubble.dataset.session;
+  if (session) {
+    var address = bubble.dataset.fromSession;
+    return { key: JSON.stringify(['session', address, session]), side: 'mate', name: session, initial: session, icon: '', id: address || session, session: true };
   }
   var id = bubble.dataset.fromId;
   var from = bubble.dataset.from;
@@ -7410,7 +7424,7 @@ function drawAvatar(who) {
 /** Put names, icons and sides on the bubbles. Cheap to repeat: a bubble whose
     place in its run and whose writer are unchanged is left alone. */
 function arrangePeople() {
-  if (!sharedChat) return;
+  if (!sharedChat && !hasSessionMessage) return;
   var bubbles = [];
   for (var el = messages.firstElementChild; el; el = el.nextElementSibling) {
     if (el.classList.contains('renamed')) bubbles.push(null);
@@ -7420,11 +7434,11 @@ function arrangePeople() {
   }
   var changed = false;
   bubbles.forEach(function (b, i) {
-    if (!b) return;
+    if (!b || !(sharedChat || b.who.session)) return;
     var prev = bubbles[i - 1], next = bubbles[i + 1];
     var first = !prev || prev.who.key !== b.who.key;
     var last = !next || next.who.key !== b.who.key;
-    var look = JSON.stringify([b.who, first, last]);
+    var look = JSON.stringify([b.who, first, last, sharedChat]);
     if (b.el._look === look) return;
     b.el._look = look;
     changed = true;
@@ -7442,7 +7456,7 @@ function arrangePeople() {
       b.el.insertBefore(name, b.el.firstChild);
     }
     b.el.classList.toggle('named', first && !!b.who.name);
-    if (last) b.el.appendChild(drawAvatar(b.who));
+    if (last && sharedChat) b.el.appendChild(drawAvatar(b.who));
   });
   if (changed) scrollToBottom(false);
 }

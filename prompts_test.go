@@ -136,10 +136,10 @@ func TestRulesFileOverridesFixedSentences(t *testing.T) {
 	resetGuidance(t)
 
 	msgs := []UserMessage{{Text: "hi"}}
-	if got := deliveryGuidance(msgs); !strings.HasPrefix(got, "FULL\n\n") {
+	if got := deliveryGuidance(msgs, saidVerb); !strings.HasPrefix(got, "FULL\n\n") {
 		t.Errorf("full delivery should lead with the override, got %q", got)
 	}
-	if got := deliveryGuidance(msgs); !strings.HasPrefix(got, "SHORT\n\n") {
+	if got := deliveryGuidance(msgs, saidVerb); !strings.HasPrefix(got, "SHORT\n\n") {
 		t.Errorf("repeat delivery should lead with the short override, got %q", got)
 	}
 	if got := composeCheckMessagesResult(nil, nil); got != "NOTHING WAITING" {

@@ -42,6 +42,9 @@ This file is the text agent-chat adds around every user message it hands the age
   "format-messages"          how the user's message(s) and attached files are laid out
   "execute-not-echo"         the line after the message, sent with every 10th message
   "execute-not-echo-short"   its short form, sent with the other nine
+  "execute-not-echo-others"  that line when a message is from somebody else than the
+                             user. Slots: .Mixed (some are the user's), .UserLabel
+  "execute-not-echo-others-short"  its short form
   "reply-instructions"       the full reply rules, sent with every 10th message
   "reply-instructions-short" the one-line reminder sent with the other nine
   "empty-queue"              what check_messages returns when nothing is waiting
@@ -183,6 +186,12 @@ type fileData struct {
 	Path string
 	Type string
 	Size string
+}
+
+// othersData is the data passed to the "execute-not-echo-others" templates.
+type othersData struct {
+	Mixed     bool   // the batch also holds messages of the user's own
+	UserLabel string // how those are labelled, e.g. "User said:"
 }
 
 // styleNoteData is the data passed to the "style-note" template.

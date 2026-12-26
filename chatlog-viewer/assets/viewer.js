@@ -17,6 +17,8 @@ const TURN_RE = /^(?!>)(?:## ([A-Za-z]+)|\*\*([A-Za-z]+)\*\*)\s*$/;
 const ELAPSED_RE = /^(?!>)<small>\s*(?:took\s+)?([^<]+?)\s*<\/small><br\s*\/?>?\s*$/i;
 // Who wrote a user turn, in a chat that several people shared.
 const FROM_RE = /^(?!>)<small>from ([^<]+)<\/small><br>\s*$/;
+// A user turn that another agent session wrote.
+const SESSION_RE = /^(?!>)<small>sent by session ([^<]+)<\/small><br>\s*$/;
 
 // Somebody changed their name between two turns.
 const RENAMED_RE = /^(?!>)<small>([^<]+ is now [^<]+)<\/small><br>\s*$/;
@@ -96,6 +98,7 @@ function splitTurnsFromTables(body) {
 // the bubble body:
 //   - Pre-marker `<small>took NN.Ns</small><br>` line  → turn.elapsed
 //   - Pre-marker `<small>from NAME</small><br>` line   → turn.from
+//   - Pre-marker `<small>sent by session NAME</small><br>` → turn.session
 //   - `<small>OLD is now NEW</small><br>` line         → a turn of role 'renamed'
 //   - Trailing `[Quick replies]\n- A\n- B\n` block      → turn.replies
 function splitTurnsFromHeadings(body) {
@@ -105,6 +108,7 @@ function splitTurnsFromHeadings(body) {
   let current = null;
   let pendingElapsed = null;
   let pendingFrom = null;
+  let pendingSession = null;
 
   for (const line of lines) {
     const turnMatch = line.match(TURN_RE);
@@ -112,13 +116,18 @@ function splitTurnsFromHeadings(body) {
     const role = rawRole && ROLE_MAP[rawRole.toLowerCase()];
     if (role) {
       if (current) turns.push(current);
-      current = { role, lines: [], elapsed: pendingElapsed, from: pendingFrom };
-      pendingElapsed = pendingFrom = null;
+      current = { role, lines: [], elapsed: pendingElapsed, from: pendingFrom, session: pendingSession };
+      pendingElapsed = pendingFrom = pendingSession = null;
       continue;
     }
     const fromMatch = line.match(FROM_RE);
     if (fromMatch) {
       pendingFrom = decodeEntities(fromMatch[1]);
+      continue;
+    }
+    const sessionMatch = line.match(SESSION_RE);
+    if (sessionMatch) {
+      pendingSession = decodeEntities(sessionMatch[1]);
       continue;
     }
     const renamedMatch = line.match(RENAMED_RE);
@@ -148,7 +157,7 @@ function splitTurnsFromHeadings(body) {
       let bodyText = t.lines.join('\n').trim();
       bodyText = unblockquote(bodyText);
       const { body: stripped, replies } = extractQuickReplies(bodyText);
-      return { role: t.role, body: stripped.trim(), elapsed: t.elapsed, from: t.from, replies };
+      return { role: t.role, body: stripped.trim(), elapsed: t.elapsed, from: t.from, session: t.session, replies };
     }),
   };
 }
@@ -343,7 +352,7 @@ const LETTER_COLORS = ['#0f766e', '#2f6f3e', '#b45309', '#be185d', '#7c3aed', '#
 function addSpeaker(bubble, turn, agentBin, first, last) {
   const isAgent = turn.role === 'agent';
   const known = isAgent && typeof AGENT_LOGOS !== 'undefined' && AGENT_LOGOS[agentBin];
-  const name = isAgent ? (known ? known.name : 'Agent') : turn.from;
+  const name = isAgent ? (known ? known.name : 'Agent') : (turn.session || turn.from);
   if (!name) return;
   if (first) {
     const el = document.createElement('div');
@@ -463,7 +472,7 @@ async function loadChat(mdPath, container) {
     const shared = turns.some(t => t.from);
     container.classList.toggle('shared', shared);
     const agent = ((preamble.match(/<!--[\s\S]*?^agent: (.+)$[\s\S]*?-->/m) || [])[1] || '').trim();
-    const speaker = t => t.role + ':' + (t.from || '');
+    const speaker = t => JSON.stringify([t.role, t.from, t.session]);
     for (const [i, turn] of turns.entries()) {
       if (turn.role === 'renamed') {
         const el = document.createElement('div');
@@ -483,10 +492,11 @@ async function loadChat(mdPath, container) {
       bubble.innerHTML = marked.parse(turn.body);
       rebaseRelativeURLs(bubble, mdPath);
       addBubbleMenu(bubble, turn.body);
-      if (shared) {
+      if (turn.session) bubble.classList.add('mate');
+      if (shared || turn.session) {
         addSpeaker(bubble, turn, agent,
           !i || speaker(turns[i - 1]) !== speaker(turn),
-          i === turns.length - 1 || speaker(turns[i + 1]) !== speaker(turn));
+          shared && (i === turns.length - 1 || speaker(turns[i + 1]) !== speaker(turn)));
       }
       container.appendChild(bubble);
       if (turn.replies && turn.replies.length) {

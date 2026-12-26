@@ -43,6 +43,10 @@ type UserMessage struct {
 	Notes []string `json:"notes,omitempty"`
 	// From names who wrote it, in a shared chat (profile.go).
 	From string `json:"from,omitempty"`
+	// Sender says who that is to the agent: "" for the user (label.go).
+	Sender string `json:"sender,omitempty"`
+	// FromSession is the address of the agent session that wrote it, if one did.
+	FromSession string `json:"from_session,omitempty"`
 }
 
 // Event represents a chat event sent to browser clients.
@@ -68,6 +72,12 @@ type Event struct {
 	From string `json:"from,omitempty"`
 	// FromID is the writer's ChatProfile.ID, shared or not.
 	FromID string `json:"from_id,omitempty"`
+	// Sender, on a userMessage, is "" for the user, senderTeammate or
+	// senderSession. A session has its address and name in the two fields after
+	// it, not in From: From marks the chat as shared between people.
+	Sender      string `json:"sender,omitempty"`
+	FromSession string `json:"from_session,omitempty"`
+	SessionName string `json:"session_name,omitempty"`
 	// Profile is the person a "profile" event introduces.
 	Profile *ChatProfile `json:"profile,omitempty"`
 	// Was, on a "profile" event in a shared chat, is the name the person had
@@ -252,14 +262,19 @@ func pendingUserMessages(events []Event) []UserMessage {
 		}
 	}
 	var pending []UserMessage
+	machines := make(map[string]string) // by profile id
 	for _, e := range events {
+		if e.Type == "profile" && e.Profile != nil {
+			machines[e.Profile.ID] = e.Profile.Machine
+		}
 		if e.Type != "userMessage" || e.ID == "" {
 			continue
 		}
 		if consumed[e.ID] || deleted[e.ID] {
 			continue
 		}
-		pending = append(pending, UserMessage{ID: e.ID, Text: e.Text, Files: e.Files, From: e.From})
+		pending = append(pending, UserMessage{ID: e.ID, Text: e.Text, Files: e.Files,
+			From: e.From, Sender: loggedSender(e, machines), FromSession: e.FromSession})
 	}
 	return pending
 }
@@ -377,8 +392,9 @@ func (eb *EventBus) ReceiveUserCommand(from by, command, text string, files []Fi
 	// The broadcast event carries the raw text only — the browser bubble must
 	// show what the user actually typed. The template rides on the queued
 	// UserMessage so it wraps the text only when the agent drains it.
-	eb.Publish(Event{Type: "userMessage", ID: id, Text: shown, Files: files, From: from.name, FromID: from.id})
-	eb.pushUserMessage(UserMessage{ID: id, Text: text, Files: files, Template: template, From: from.name})
+	eb.Publish(from.sign(Event{Type: "userMessage", ID: id, Text: shown, Files: files}))
+	eb.pushUserMessage(UserMessage{ID: id, Text: text, Files: files, Template: template,
+		From: from.name, Sender: from.sender, FromSession: from.session})
 	return id
 }
 
@@ -392,7 +408,7 @@ func (eb *EventBus) ReceiveUserCommand(from by, command, text string, files []Fi
 // bubbles would sit at "handed over, unacknowledged" forever.
 func (eb *EventBus) PublishConsumedUserMessage(from by, text string, files []FileRef) string {
 	id := uuid.New().String()
-	eb.Publish(Event{Type: "userMessage", ID: id, Text: text, Files: files, From: from.name, FromID: from.id})
+	eb.Publish(from.sign(Event{Type: "userMessage", ID: id, Text: text, Files: files}))
 	eb.Publish(Event{Type: "userMessagesConsumed", IDs: []string{id}})
 	eb.Publish(Event{Type: "userMessagesRead", IDs: []string{id}})
 	return id
@@ -734,19 +750,15 @@ func messageStyle(msgs []UserMessage) string {
 	return ""
 }
 
-// FormatMessages joins user messages into a single string with file
-// attachment info, then the user's message style (if any) after them.
-func FormatMessages(msgs []UserMessage) string {
+// formatWords joins the words of messages from one sender, with their
+// attachments.
+func formatWords(msgs []UserMessage) string {
 	var data formatMessagesData
 	for _, m := range msgs {
-		isVoice := strings.HasPrefix(m.Text, "\U0001f3a4 ")
+		isVoice := m.isVoice()
 		text := m.Text
 		if isVoice {
-			text = strings.TrimPrefix(text, "\U0001f3a4 ")
-		}
-		if m.From != "" {
-			// Not in the template: a rules file of the user's own must show it too.
-			text = "[from " + m.From + "] " + text
+			text = strings.TrimPrefix(text, voicePrefix)
 		}
 		data.Messages = append(data.Messages, messageData{Text: text, IsVoice: isVoice})
 		for _, f := range m.Files {
@@ -757,7 +769,12 @@ func FormatMessages(msgs []UserMessage) string {
 			data.Files = append(data.Files, fileData{Path: f.Path, Type: mime, Size: formatSize(f.Size)})
 		}
 	}
-	out := execTemplate("format-messages", data)
+	return execTemplate("format-messages", data)
+}
+
+// withNotesAndStyle puts what is nobody's message around the messages: the
+// notes from tool pages before them, the user's message style after them.
+func withNotesAndStyle(msgs []UserMessage, out string) string {
 	var notes []string
 	for _, m := range msgs {
 		notes = append(notes, m.Notes...)

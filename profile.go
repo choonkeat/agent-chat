@@ -88,8 +88,20 @@ func chatAgent() string {
 	return "claude"
 }
 
-// by is who a message is from: the name shown with it, and the person's id.
-type by struct{ name, id string }
+// by is who a message is from: the name shown with it, and the person's id. A
+// session has its own name and address instead.
+type by struct {
+	name, id             string
+	sender               string // label.go
+	session, sessionName string
+}
+
+// sign puts the writer on a userMessage event.
+func (b by) sign(e Event) Event {
+	e.From, e.FromID, e.Sender = b.name, b.id, b.sender
+	e.FromSession, e.SessionName = b.session, b.sessionName
+	return e
+}
 
 // author is what a message from this connection is signed with.
 func (s *wsSender) author() by {
@@ -99,6 +111,9 @@ func (s *wsSender) author() by {
 	}
 	if !bus.Shared() {
 		b.name = ""
+	}
+	if s.key != "" {
+		b.sender = senderTeammate
 	}
 	return b
 }

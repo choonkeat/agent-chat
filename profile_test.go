@@ -90,7 +90,7 @@ func TestSoloChatKeepsNamesOut(t *testing.T) {
 	if !ben.saw("profile") || ben.saw("typing") || ben.saw("shared") {
 		t.Errorf("saw %v", ben.seen)
 	}
-	if got := FormatMessages(bus.DrainMessages()); got != "hi" {
+	if got := labelled(bus.DrainMessages(), saidVerb); got != "User said: hi" {
 		t.Errorf("the agent receives %q", got)
 	}
 }
@@ -119,7 +119,7 @@ func TestSharedChatNamesEveryone(t *testing.T) {
 	if m := ann.until("userMessage"); m["from"] != "Ben" {
 		t.Errorf("Ben's message: %v", m)
 	}
-	if got := FormatMessages(bus.DrainMessages()); got != "[from Ann] one\n\n[from Ben] two" {
+	if got := labelled(bus.DrainMessages(), saidVerb); got != "Another user, Ann, said: one\n\nUser said: two" {
 		t.Errorf("the agent receives %q", got)
 	}
 }
@@ -221,7 +221,7 @@ func TestProfilesSurviveARestart(t *testing.T) {
 	}
 	ann := ChatProfile{ID: "a1", Name: "Ann", Machine: "Office"}
 	b.PublishProfile(ann)
-	b.ReceiveUserCommand(by{"Ann", "a1"}, "", "hi", nil, "")
+	b.ReceiveUserCommand(by{name: "Ann", id: "a1", sender: senderTeammate}, "", "hi", nil, "")
 	b.Close()
 	if b, err = NewEventBusWithLog(path); err != nil {
 		t.Fatal(err)

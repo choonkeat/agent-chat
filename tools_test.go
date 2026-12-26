@@ -48,6 +48,9 @@ const (
 		"- Ending your turn SUSPENDS execution — there is no background worker. Any unfinished work silently stops until the user speaks again. After `send_verbal_progress` returns, immediately continue making tool calls in the same turn."
 )
 
+// FormatMessages is a batch from one sender, without its label.
+func FormatMessages(msgs []UserMessage) string { return withNotesAndStyle(msgs, formatWords(msgs)) }
+
 func TestFormatMessagesPlainText(t *testing.T) {
 	msgs := []UserMessage{{Text: "hello world"}}
 	got := FormatMessages(msgs)
@@ -314,11 +317,11 @@ func resetGuidance(t *testing.T) {
 
 func TestDeliveryGuidanceRotates(t *testing.T) {
 	resetGuidance(t)
-	full := deliveryGuidance([]UserMessage{{Text: "hi"}})
+	full := deliveryGuidance([]UserMessage{{Text: "hi"}}, saidVerb)
 	if !strings.Contains(full, executeNotEchoGuidance) || !strings.Contains(full, replyInstructionsBody) {
 		t.Fatalf("first delivery must carry the full guidance:\n%s", full)
 	}
-	short := deliveryGuidance([]UserMessage{{Text: "hi"}})
+	short := deliveryGuidance([]UserMessage{{Text: "hi"}}, saidVerb)
 	if !strings.Contains(short, executeNotEchoShort) || !strings.Contains(short, "Reply ONLY via `send_message`") {
 		t.Fatalf("second delivery must carry the short guidance:\n%s", short)
 	}
@@ -330,9 +333,9 @@ func TestDeliveryGuidanceRotates(t *testing.T) {
 	}
 	// The full form refreshes so a compacted context cannot lose it for good.
 	for i := 2; i < fullGuidanceEvery; i++ {
-		deliveryGuidance([]UserMessage{{Text: "hi"}})
+		deliveryGuidance([]UserMessage{{Text: "hi"}}, saidVerb)
 	}
-	if again := deliveryGuidance([]UserMessage{{Text: "hi"}}); !strings.Contains(again, replyInstructionsBody) {
+	if again := deliveryGuidance([]UserMessage{{Text: "hi"}}, saidVerb); !strings.Contains(again, replyInstructionsBody) {
 		t.Errorf("delivery %d must refresh the full guidance:\n%s", fullGuidanceEvery+1, again)
 	}
 }

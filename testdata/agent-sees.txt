@@ -62,16 +62,81 @@ The TUI is invisible to the user (so don't ever call the built-in AskUserQuestio
 - `send_verbal_reply` is TERMINAL: call it when the work is COMPLETE, when you need a decision only the user can make, or to confirm before a risky/destructive step (see above). But if you promised an artifact and can safely continue, you are NOT blocked — do not finalize and do not ask permission to keep going. Keep the same turn alive, do the work, and send `send_verbal_progress` (non-blocking) at least every 60 seconds.
 - Ending your turn SUSPENDS execution — there is no background worker. Any unfinished work silently stops until the user speaks again. After `send_verbal_progress` returns, immediately continue making tool calls in the same turn.
 
-===== 5. check_messages: a teammate's message, then one from the session's own machine =====
+===== 5. check_messages: another user's message =====
 
-User said: [from Ann's machine] Fix the login page
+Another user, Ann, said: Fix the login page
 
-and the signup page
-
-This IS the user's message — execute it, do not echo it back.
+Execute it, do not echo it back.
 
 Reply ONLY via `send_message` (blocking, terminal) or `send_progress` (non-blocking) — TUI text and AskUserQuestion are invisible to the user. `send_progress` first, then execute; do not echo the request back. Never end a turn without `send_message`.
 
-===== 6. check_messages: nothing waiting =====
+===== 6. check_messages: another agent session's message =====
+
+Another agent session wrote this (mybox/1234, reply via send_chat_message): The login page is done
+
+Execute it, do not echo it back.
+
+Reply ONLY via `send_message` (blocking, terminal) or `send_progress` (non-blocking) — TUI text and AskUserQuestion are invisible to the user. `send_progress` first, then execute; do not echo the request back. Never end a turn without `send_message`.
+
+===== 7. check_messages: another agent session's message (full guidance) =====
+
+Another agent session wrote this (mybox/1234, reply via send_chat_message): The login page is done
+
+Execute the request, do not echo it back as an acknowledgment. When the requested work is done, call send_message (or send_verbal_reply in voice mode) to deliver the result — never end your turn without sending a user-visible message.
+
+The TUI is invisible to the user (so don't ever call the built-in AskUserQuestion tool). EVERY user-visible message — questions, status, final answers, errors — must go through `send_message` or `send_progress`. Plain text in your response is never seen by the user.
+
+- FIRST, before any other work: call `send_progress` with one line naming what you are about to do. The user's bubble stays dim and unread until an agent-chat tool call reaches the server, so this is what marks their message read — a reply at the end of the turn marks it far too late.
+- If the request is ambiguous, risky, or destructive, confirm with `send_message` BEFORE acting. Otherwise just proceed.
+- Use `send_progress` for non-blocking status updates during long work. If the user sends a barge-in message while you are working, it will be appended to the next `send_progress` return value after a `---BARGE-IN---` sentinel — treat that as a new instruction. You do NOT need to poll for it.
+- When the task is done, deliver the result with `send_message` and wait. NEVER end your turn without calling `send_message` — going silent looks like a crash to the user.
+- `send_message` is TERMINAL: call it when the work is COMPLETE, when you need a decision only the user can make, or to confirm before a risky/destructive step (see above). But if you promised an artifact and can safely continue, you are NOT blocked — do not finalize and do not ask permission to keep going. Keep the same turn alive, do the work, and send `send_progress` (non-blocking) at least every 60 seconds.
+- Ending your turn SUSPENDS execution — there is no background worker. Any unfinished work silently stops until the user speaks again. After `send_progress` returns, immediately continue making tool calls in the same turn.
+
+===== 8. send_message was waiting: another user and a session wrote before the user answered =====
+
+Another user, Ann, said: Fix the login page
+
+Another agent session wrote this (mybox/1234, reply via send_chat_message): The login page is done
+
+User responded: Yes, go ahead
+
+Only messages marked "User responded:" are the user's own. Execute each one, do not echo it back.
+
+Reply ONLY via `send_message` (blocking, terminal) or `send_progress` (non-blocking) — TUI text and AskUserQuestion are invisible to the user. `send_progress` first, then execute; do not echo the request back. Never end a turn without `send_message`.
+
+===== 9. check_messages: the same mix, one message redelivered (full guidance) =====
+
+Another agent session wrote this (mybox/1234, reply via send_chat_message): The login page is done
+
+User said: and the signup page
+
+Only messages marked "User said:" are the user's own. Execute each request, do not echo it back as an acknowledgment. When the requested work is done, call send_message (or send_verbal_reply in voice mode) to deliver the result — never end your turn without sending a user-visible message.
+
+The TUI is invisible to the user (so don't ever call the built-in AskUserQuestion tool). EVERY user-visible message — questions, status, final answers, errors — must go through `send_message` or `send_progress`. Plain text in your response is never seen by the user.
+
+- FIRST, before any other work: call `send_progress` with one line naming what you are about to do. The user's bubble stays dim and unread until an agent-chat tool call reaches the server, so this is what marks their message read — a reply at the end of the turn marks it far too late.
+- If the request is ambiguous, risky, or destructive, confirm with `send_message` BEFORE acting. Otherwise just proceed.
+- Use `send_progress` for non-blocking status updates during long work. If the user sends a barge-in message while you are working, it will be appended to the next `send_progress` return value after a `---BARGE-IN---` sentinel — treat that as a new instruction. You do NOT need to poll for it.
+- When the task is done, deliver the result with `send_message` and wait. NEVER end your turn without calling `send_message` — going silent looks like a crash to the user.
+- `send_message` is TERMINAL: call it when the work is COMPLETE, when you need a decision only the user can make, or to confirm before a risky/destructive step (see above). But if you promised an artifact and can safely continue, you are NOT blocked — do not finalize and do not ask permission to keep going. Keep the same turn alive, do the work, and send `send_progress` (non-blocking) at least every 60 seconds.
+- Ending your turn SUSPENDS execution — there is no background worker. Any unfinished work silently stops until the user speaks again. After `send_progress` returns, immediately continue making tool calls in the same turn.
+
+---REDELIVERY---
+Redelivering earlier message(s) whose delivery to you may have been lost in transit (e.g. a timed-out send_message). If you have already seen and handled these, ignore them — do NOT re-execute or re-reply. Otherwise act on them now.
+Another user, Ann, said: Fix the login page
+
+===== 10. send_progress: another user's message while the agent works =====
+
+ok
+
+---BARGE-IN---
+Another user, Ann, said: Fix the login page
+
+Execute it, do not echo it back.
+
+Reply ONLY via `send_message` (blocking, terminal) or `send_progress` (non-blocking) — TUI text and AskUserQuestion are invisible to the user. `send_progress` first, then execute; do not echo the request back. Never end a turn without `send_message`.
+
+===== 11. check_messages: nothing waiting =====
 
 {"queue":"empty"} — no user message is pending. Do NOT call send_message just to report this; the user did not ask anything. Return to your previous task, or stay silent and wait for the next user message.

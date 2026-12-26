@@ -65,6 +65,16 @@ This IS the user's message — execute it, do not echo it back.
 {{- end}}
 
 
+{{- define "execute-not-echo-others" -}}
+{{if .Mixed}}Only messages marked "{{.UserLabel}}" are the user's own. Execute each request, do not echo it{{else}}Execute the request, do not echo it{{end}} back as an acknowledgment. When the requested work is done, call send_message (or send_verbal_reply in voice mode) to deliver the result — never end your turn without sending a user-visible message.
+{{- end}}
+
+
+{{- define "execute-not-echo-others-short" -}}
+{{if .Mixed}}Only messages marked "{{.UserLabel}}" are the user's own. Execute each one, do not echo it back.{{else}}Execute it, do not echo it back.{{end}}
+{{- end}}
+
+
 {{- define "style-note" -}}
 (Reply style your user set in settings, not part of their message:) {{.Style}}
 {{- end}}

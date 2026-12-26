@@ -216,6 +216,12 @@ body.archive .chat.shared,
   line-height: 1.4;
 }
 .bubble.user > .from-name { left: auto; right: 12px; }
+/* Another agent session's message: on the left, under its name. */
+.bubble.user.mate,
+body.archive .chat > .bubble.user.mate { align-self: flex-start; background: #1e3a5f; color: #e0edff; }
+.bubble.user.mate > .from-name { left: 12px; right: auto; }
+.bubble.user.mate > .avatar { left: -36px; right: auto; }
+.bubble.user.mate .bubble-menu-btn { left: auto; right: -32px; }
 .avatar {
   position: absolute;
   bottom: 0;
